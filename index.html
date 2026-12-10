@@ -76,5 +76,83 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="app.js" defer></script>
+<!-- Caribbean Beach Theme Override -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Pacifico&family=Quicksand:wght@500;600;700&display=swap" rel="stylesheet">
+
+<style>
+  :root {
+    --sand: #fbf3df;
+    --sand-card: #fffaf0;
+    --sand-border: #e6d5b8;
+    --aqua: #00a8b5;
+    --aqua-dark: #00828c;
+    --palm: #2d7a47;
+    --brown: #4e342e;
+    --brown-muted: #795548;
+  }
+
+  /* Warm sandy page background & driftwood brown text */
+  body {
+    background: linear-gradient(180deg, #e0f7fa 0%, var(--sand) 26%, var(--sand) 100%) !important;
+    color: var(--brown) !important;
+    font-family: 'Quicksand', sans-serif !important;
+  }
+
+  /* Breezy Caribbean script font for brand logo & main headings */
+  h1, h2, h3, header a:first-child, footer a:first-child {
+    font-family: 'Pacifico', cursive !important;
+    color: var(--brown) !important;
+    letter-spacing: 0.5px;
+  }
+
+  /* Cards, headers, and dialogs in warm coconut-sand */
+  header, footer, article, [class*="card"], [class*="box"], dialog, .dlg {
+    background-color: var(--sand-card) !important;
+    border-color: var(--sand-border) !important;
+    color: var(--brown) !important;
+  }
+
+  /* Aqua blue primary buttons & pills */
+  button, .btn, [class*="btn"] {
+    font-family: 'Quicksand', sans-serif !important;
+    font-weight: 700 !important;
+    border-radius: 999px !important;
+  }
+
+  .btn.acc, .btn.solid, button[type="submit"] {
+    background-color: var(--aqua) !important;
+    border-color: var(--aqua) !important;
+    color: #ffffff !important;
+  }
+
+  .btn.acc:hover, .btn.solid:hover, button[type="submit"]:hover {
+    background-color: var(--aqua-dark) !important;
+  }
+
+  /* Palm green accents for prices, badges, and active category tabs */
+  a:hover, .price, [class*="price"] {
+    color: var(--palm) !important;
+  }
+
+  /* Inputs & search bar */
+  input, select, textarea, .inp {
+    background-color: #ffffff !important;
+    border: 1.5px solid var(--sand-border) !important;
+    color: var(--brown) !important;
+    font-family: 'Quicksand', sans-serif !important;
+    border-radius: 14px !important;
+  }
+
+  input:focus, select:focus, textarea:focus {
+    border-color: var(--aqua) !important;
+    outline: none !important;
+  }
+
+  .muted {
+    color: var(--brown-muted) !important;
+  }
+</style>
 </body>
 </html>
