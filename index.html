@@ -43,7 +43,7 @@
 <header class="site-header">
   <div class="wrap bar">
     <a class="logo" href="#/" aria-label="Sellit home">
-      <svg class="logo-mark" aria-hidden="true"><use href="#logo"/></svg>
+      <svg class="logo-mark" aria-hidden="true"><use href="#beach-logo"/></svg>
       <span class="logo-word">Sellit</span>
     </a>
     <form class="search" id="sform" role="search">
@@ -164,6 +164,23 @@
   .muted {
     color: var(--brown-muted) !important;
   }
+.site-header {
+  background: linear-gradient(180deg, #dff8fa 0%, #fdf3dc 100%) !important;
+  border-bottom: 2px solid #e6d5b8 !important;
+}
+.site-header .logo-mark {
+  width: 40px;
+  height: 40px;
+}
+.site-header .logo-word {
+  font-family: 'Pacifico', cursive !important;
+  color: #4e342e !important;
+}
+.site-header .chip[aria-pressed="true"] {
+  background: #2d7a47 !important;
+  border-color: #2d7a47 !important;
+  color: #ffffff !important;
+}
 </style>
 </body>
 </html>
