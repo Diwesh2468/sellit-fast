@@ -231,6 +231,30 @@
     });
   }
 
+  /* Bring over data saved by the earlier version of the app (keys 'sellit_*'),
+     so listings posted before the rewrite still show up. Safe to run every load. */
+  (function importOldData() {
+    const old = k => store.get('sellit_' + k, null);
+    let changed = false;
+    const mergeById = (list, incoming, fix) => {
+      if (!Array.isArray(incoming)) return;
+      const have = new Set(list.map(x => x && x.id));
+      incoming.forEach(x => {
+        if (x && x.id && !have.has(x.id)) { list.push(fix ? fix(x) : x); have.add(x.id); changed = true; }
+      });
+    };
+    const mergeIds = (list, incoming) => {
+      if (!Array.isArray(incoming)) return;
+      incoming.forEach(id => { if (!list.includes(id)) { list.push(id); changed = true; } });
+    };
+    mergeById(S.own, old('own'), x => Object.assign({ photo: x.img || '', seller: '@demo.buyer' }, x,
+      { seller: x.seller ? (String(x.seller).startsWith('@') ? x.seller : '@' + x.seller) : '@demo.buyer' }));
+    mergeById(S.orders, old('orders'));
+    mergeIds(S.bag, old('bag'));
+    mergeIds(S.soldIds, old('sold'));
+    if (changed) save();
+  })();
+
   function allItems() {
     return [...S.own, ...DEFAULT_ITEMS];
   }
