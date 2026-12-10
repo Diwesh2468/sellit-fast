@@ -947,7 +947,7 @@
   /* ---------- Main Render ---------- */
   function render(preserveScroll = false) {
     const r = route();
-    const app = $('#app');
+    const app = $('#main');
     syncChrome(r.path);
     if (!app) return;
 
