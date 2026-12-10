@@ -289,7 +289,7 @@
   }
 
   function route() {
-    const raw = (location.hash || '#/').replace(/^#/, '');
+    const raw = (location.hash || '#/').replace(/^#/, '').split('?')[0];
     const parts = raw.split('/').filter(Boolean);
     return {
       path: parts[0] || '',

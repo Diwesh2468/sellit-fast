@@ -104,6 +104,10 @@
   font-weight: 800 !important;
   letter-spacing: -0.01em;
 }
+.badge[hidden] { display: none !important; }
+.icon-btn .ico, .tabbar .ico {
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
 .site-footer, .site-footer .logo, .site-footer .logo-mark, .footer-links a {
   color: #4e342e !important;
 }
@@ -144,15 +148,15 @@
       <svg class="logo-mark" aria-hidden="true"><use href="#beach-logo"/></svg>
       <span class="logo-word">Sellit</span>
     </a>
-    <form class="search" id="sform" role="search">
+    <form class="search" id="searchForm" role="search">
       <label class="sr-only" for="q">Search Sellit</label>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
       <input id="q" type="search" placeholder="Search items, brands or sizes" autocomplete="off" enterkeyhint="search">
     </form>
     <nav class="actions" aria-label="Your account">
-      <a class="icon-btn hide-sm" href="#/likes" data-nav="likes" aria-label="Likes"></a>
-      <a class="icon-btn hide-sm" href="#/inbox" data-nav="inbox" id="inboxLink" aria-label="Messages"></a>
-      <a class="icon-btn" href="#/bag" data-nav="bag" id="bagLink" aria-label="Bag"></a>
+      <a class="icon-btn hide-sm" href="#/likes" data-nav="likes" aria-label="Likes"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg></a>
+      <a class="icon-btn hide-sm" href="#/inbox" data-nav="inbox" id="inboxLink" aria-label="Messages"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span class="badge" data-msg-badge hidden></span></a>
+      <a class="icon-btn" href="#/bag" data-nav="bag" id="bagLink" aria-label="Bag"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1 12H6z"/><path d="M9 8a3 3 0 0 1 6 0"/></svg><span class="badge" data-bag-badge hidden></span></a>
       <span id="acct"></span>
       <a class="btn btn-go hide-sm" href="#/sell">Sell an item</a>
     </nav>
@@ -180,7 +184,7 @@
   </div>
 </footer>
 
-<nav class="tabbar" id="tabbar" aria-label="Main"></nav>
+<nav class="tabbar" id="tabbar" aria-label="Main"><a href="#/"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v9H4z"/></svg><span>Home</span></a><a href="#/shop"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span>Shop</span></a><a href="#/sell"><span class="plus"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span>Sell</span></a><a href="#/inbox"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>Inbox</span><span class="badge" data-msg-badge hidden></span></a><a href="#/me"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg><span>Profile</span></a></nav>
 <dialog class="dlg" id="dlg" aria-labelledby="dlgTitle"></dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
