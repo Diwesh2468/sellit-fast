@@ -1,782 +1,1235 @@
-/* Sellit app
-   A single-page prototype. Pages are addressed by the URL hash (#/item/s3),
-   so the browser's back button, refresh and shared links all work.
-   Data is saved in this browser only (localStorage). */
+/* Sellit app — client-side prototype backed by localStorage.
+   Keep all rendering pure from state S; persist on mutations via save(). */
 (() => {
-'use strict';
+  'use strict';
 
-/* ---------- Helpers ---------- */
-const $ = (s, root = document) => root.querySelector(s);
-const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const money = n => { const v = Number(n) || 0; return '$' + (v % 1 ? v.toFixed(2) : v.toFixed(0)); };
-const store = {
-  get(k, d) { try { const v = localStorage.getItem('sellit_' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('sellit_' + k, JSON.stringify(v)); return true; } catch { return false; } }
-};
-const svg = (d, extra = '') => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" ${extra}>${d}</svg>`;
-const ICON = {
-  heart: svg('<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>'),
-  chat: svg('<path d="M4 5h16v11H9l-5 4z"/>'),
-  bag: svg('<path d="M5 8h14l-1 12H6z"/><path d="M9 8a3 3 0 0 1 6 0"/>'),
-  user: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>'),
-  home: svg('<path d="M4 11 12 4l8 7v9H4z"/>'),
-  search: svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>'),
-  plus: svg('<path d="M12 5v14M5 12h14"/>', 'style="stroke-width:2.6"'),
-  check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>',
-  camera: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
-  lock: svg('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'),
-  back: svg('<path d="M15 6l-6 6 6 6"/>')
-};
+  /* ---------- Photo Upload & Media Helpers ---------- */
+  const MAX_PHOTO_SIDE = 800;
+  const PHOTO_QUALITY = 0.8;
 
-/* ---------- Sample data ---------- */
-const CATS = ['All', 'Women', 'Men', 'Vintage', 'Streetwear', 'Shoes', 'Accessories'];
-const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'UK 6', 'UK 8', 'UK 9', 'UK 10', 'One size'];
-const CONDITIONS = ['Brand new', 'Like new', 'Good', 'Fair'];
-const BG = ['#d9efe9', '#fdebc4', '#f6d9d2', '#d7ecdc', '#d3e6f2', '#f3e7d3', '#f1d8e2', '#e2efd9', '#d9e2f4'];
-const KIND_CAT = { Women: 'dress', Men: 'tee', Vintage: 'jacket', Streetwear: 'hoodie', Shoes: 'shoe', Accessories: 'bag' };
+  function readListingPhoto(file) {
+    return new Promise((resolve, reject) => {
+      if (!file || !file.type || !file.type.startsWith('image/')) {
+        reject(new Error('Please select an image file (JPG, PNG, or WebP).'));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const width = img.width || 1;
+          const height = img.height || 1;
+          const scale = Math.min(1, MAX_PHOTO_SIDE / Math.max(width, height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(width * scale));
+          canvas.height = Math.max(1, Math.round(height * scale));
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            try {
+              resolve(canvas.toDataURL('image/jpeg', PHOTO_QUALITY));
+              return;
+            } catch (_err) {
+              // Fall back to original data URL if canvas export is restricted
+            }
+          }
+          resolve(typeof reader.result === 'string' ? reader.result : '');
+        };
+        img.onerror = () => reject(new Error('Could not load that image file.'));
+        img.src = typeof reader.result === 'string' ? reader.result : '';
+      };
+      reader.onerror = () => reject(new Error('Could not read that file from disk.'));
+      reader.readAsDataURL(file);
+    });
+  }
 
-function art(kind, bg, c) {
-  const k = '#1b1a18', h = 'rgba(255,255,255,.28)', s = 'rgba(0,0,0,.14)';
-  const hook = y => `<path d="M120 ${y}V${y - 12}c0-5 7-5 7-10s-7-6-9-1" fill="none" stroke="#7a5230" stroke-width="3" stroke-linecap="round"/>`;
-  const g = {
-    tee: `${hook(40)}<path d="M70 52l30-14h40l30 14 26 34-24 14-12-14v108H80V86L68 100 44 86z" fill="${c}"/><path d="M100 38c4 12 36 12 40 0" fill="none" stroke="${s}" stroke-width="6"/><path d="M80 120h20v88H80z" fill="${h}"/>`,
-    hoodie: `${hook(44)}<path d="M66 60l28-18h52l28 18 22 70-24 6-10-40v118H78V96l-10 40-24-6z" fill="${c}"/><path d="M96 42c0 26 48 26 48 0" fill="${s}"/><rect x="96" y="150" width="48" height="26" rx="6" fill="${s}"/><path d="M112 72v34M128 72v34" stroke="#fff" stroke-width="3"/>`,
-    jeans: `<path d="M80 34h80l10 186h-36l-14-130-14 130H70z" fill="${c}"/><path d="M80 34h80v14H80z" fill="${s}"/><path d="M120 48v40" stroke="${s}" stroke-width="3"/><path d="M84 54c8 10 22 10 26 0M130 54c4 10 18 10 26 0" fill="none" stroke="#f2c14e" stroke-width="2"/><path d="M78 60h16v150H74z" fill="${h}"/>`,
-    dress: `${hook(32)}<path d="M104 30h32l-4 40 10 0 38 150H60L98 70h10z" fill="${c}"/><path d="M98 70h44l-6 14h-32z" fill="${s}"/><path d="M98 84 66 220h22l26-136z" fill="${h}"/><path d="M104 30v-8M136 30v-8" stroke="${c}" stroke-width="4"/>`,
-    jacket: `${hook(40)}<path d="M72 50l34-12 14 20 14-20 34 12 24 140-26 4-8-90v118H80V104l-8 90-26-4z" fill="${c}"/><path d="M106 38l14 20 14-20 6 30-20 40-20-40z" fill="${s}"/><path d="M120 108v104" stroke="${k}" stroke-width="2" opacity=".4"/><circle cx="112" cy="130" r="3" fill="${k}"/><circle cx="112" cy="160" r="3" fill="${k}"/><path d="M82 140h26v16H82z" fill="${s}"/>`,
-    shoe: `<path d="M44 150c0-30 12-62 12-62h46c4 20 20 28 50 36s52 18 52 36v6H44z" fill="${c}"/><path d="M40 166h168v16H40z" fill="${k}"/><path d="M40 166h168v5H40z" fill="#fff" opacity=".7"/><path d="M104 104l12-8M112 116l14-8M122 126l14-8" stroke="#fff" stroke-width="4" stroke-linecap="round"/><path d="M56 88h46v10H56z" fill="${s}"/>`,
-    bag: `<path d="M90 92c0-40 60-40 60 0" fill="none" stroke="${k}" stroke-width="7"/><path d="M62 92h116l-8 112H70z" fill="${c}"/><path d="M62 92h116v20H62z" fill="${s}"/><rect x="108" y="118" width="24" height="14" rx="3" fill="#f2c14e"/><path d="M70 112h18l-6 92H70z" fill="${h}"/>`,
-    cap: `<path d="M60 140c0-50 30-76 60-76s60 26 60 76z" fill="${c}"/><path d="M150 140h54c4 0 4 12-2 14l-52 6z" fill="${c}"/><path d="M150 140h54c4 0 4 12-2 14l-52 6z" fill="${s}"/><circle cx="120" cy="66" r="6" fill="${k}"/><path d="M120 66v74M90 74c-10 20-12 44-12 66" stroke="${s}" stroke-width="3" fill="none"/><path d="M70 120c6-30 22-44 40-50" stroke="${h}" stroke-width="10" fill="none" stroke-linecap="round"/>`
-  }[kind] || '';
-  return `<svg viewBox="0 0 240 240" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="240" height="240" fill="${bg}"/><rect width="240" height="240" fill="url(#glow)"/><ellipse cx="120" cy="226" rx="84" ry="7" fill="#3c2814" opacity=".12"/>${g}</svg>`;
-}
+  /* ---------- DOM & Format Helpers ---------- */
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[c]));
+  const money = n => '$' + (Number(n) % 1 === 0 ? Number(n).toFixed(0) : Number(n).toFixed(2));
+  const slug = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-const SELLERS = [
-  { h: 'maya.thrifts', n: 'Maya R.', c: '#c2410c', loc: 'Brooklyn, NY', bio: '90s and Y2K finds. Ships in 2 days.', r: 4.9, rev: 212, sold: 340, fol: 5120 },
-  { h: 'oldsoulvintage', n: 'Omar K.', c: '#0f766e', loc: 'Austin, TX', bio: 'Workwear, denim, real vintage only.', r: 4.8, rev: 98, sold: 156, fol: 2210 },
-  { h: 'lenas.closet', n: 'Lena P.', c: '#be185d', loc: 'Denver, CO', bio: 'Clearing out my wardrobe, mostly size S.', r: 5, rev: 41, sold: 63, fol: 640 },
-  { h: 'jun.streetwear', n: 'Jun T.', c: '#1d4ed8', loc: 'Seattle, WA', bio: 'Streetwear and sneakers. Offers welcome.', r: 4.7, rev: 150, sold: 278, fol: 3890 },
-  { h: 'priya.picks', n: 'Priya S.', c: '#a16207', loc: 'Chicago, IL', bio: 'Dresses, bags and pretty things.', r: 4.9, rev: 77, sold: 120, fol: 1470 },
-  { h: 'tomsrack', n: 'Tom W.', c: '#15803d', loc: 'Portland, OR', bio: 'Outdoor gear and fleeces.', r: 4.6, rev: 33, sold: 52, fol: 410 }
-];
-const RAW = [
-  ['Washed black band tee', 'Vintage', 'tee', 'Gildan', 'M', 28, 0, 'Good', 'maya.thrifts', '#3a3a3a', 1],
-  ['Corduroy trucker jacket', 'Vintage', 'jacket', 'Levi’s', 'L', 74, 90, 'Good', 'oldsoulvintage', '#b5713a', 3],
-  ['Floral slip midi dress', 'Women', 'dress', 'Reformation', 'S', 58, 0, 'Like new', 'lenas.closet', '#c75b7a', 4],
-  ['Oversized grey hoodie', 'Streetwear', 'hoodie', 'Champion', 'XL', 40, 0, 'Good', 'jun.streetwear', '#8f9399', 0],
-  ['Leather shoulder bag', 'Accessories', 'bag', 'Coach', 'One size', 95, 120, 'Good', 'priya.picks', '#7a3e2b', 2],
-  ['Retro court sneakers', 'Shoes', 'shoe', 'Adidas', 'UK 9', 55, 0, 'Like new', 'jun.streetwear', '#f4f1ea', 5],
-  ['Straight leg light jeans', 'Women', 'jeans', 'Levi’s', 'S', 45, 0, 'Good', 'maya.thrifts', '#7fa3c9', 6],
-  ['Embroidered dad cap', 'Accessories', 'cap', 'Nike', 'One size', 18, 0, 'Like new', 'tomsrack', '#2f5d3a', 7],
-  ['Sage linen tee', 'Men', 'tee', 'Uniqlo', 'L', 22, 0, 'Like new', 'tomsrack', '#9bb59a', 8],
-  ['Chore jacket, faded navy', 'Men', 'jacket', 'Carhartt', 'M', 88, 0, 'Fair', 'oldsoulvintage', '#2e3f66', 0],
-  ['Black satin mini dress', 'Women', 'dress', 'Zara', 'XS', 26, 35, 'Like new', 'priya.picks', '#1f1f24', 2],
-  ['Purple zip hoodie', 'Streetwear', 'hoodie', 'Stüssy', 'M', 62, 0, 'Good', 'jun.streetwear', '#6d4bb0', 3],
-  ['Chunky white trainers', 'Shoes', 'shoe', 'New Balance', 'UK 6', 48, 0, 'Good', 'lenas.closet', '#ecebe4', 1],
-  ['Baggy dark denim', 'Men', 'jeans', 'Carhartt', 'L', 50, 0, 'Good', 'oldsoulvintage', '#2f3c56', 4],
-  ['Mini tote, mustard', 'Accessories', 'bag', 'Vintage', 'One size', 30, 0, 'Fair', 'maya.thrifts', '#d29b2a', 5],
-  ['Faded red tee', 'Vintage', 'tee', 'Fruit of the Loom', 'S', 20, 0, 'Fair', 'maya.thrifts', '#b9473b', 6]
-];
-const LIKES = [12, 40, 23, 8, 61, 34, 19, 5, 9, 47, 15, 28, 11, 30, 7, 14];
-const SEED = RAW.map((r, i) => ({
-  id: 's' + (i + 1), title: r[0], cat: r[1], kind: r[2], brand: r[3], size: r[4], price: r[5], was: r[6], cond: r[7],
-  seller: r[8], col: r[9], bg: r[10], likes: LIKES[i], days: i,
-  desc: 'Great condition for its age. Measurements on request. Smoke-free home, posted within 2 days.'
-}));
-
-/* ---------- State ---------- */
-const S = {
-  users: store.get('users', [{ n: 'Demo User', h: 'demo', email: 'demo@sellit.test', pass: 'demo123', bio: 'Just here for the vintage.', c: '#0f766e' }]),
-  me: store.get('me', null),
-  own: store.get('own', []),
-  liked: store.get('liked', ['s3', 's5']),
-  follow: store.get('follow', ['maya.thrifts']),
-  bag: store.get('bag', []),
-  threads: store.get('threads', {}),
-  soldIds: store.get('sold', []),
-  orders: store.get('orders', []),
-  q: '', cat: 'All', size: '', sort: 'new', max: '',
-  ptab: 'shop', draftImg: '', after: null, depth: 0
-};
-let storageWarned = false;
-function save() {
-  let ok = true;
-  for (const k of ['users', 'me', 'own', 'liked', 'follow', 'bag', 'threads', 'orders']) ok = store.set(k, S[k]) && ok;
-  ok = store.set('sold', S.soldIds) && ok;
-  if (!ok && !storageWarned) { storageWarned = true; toast('Your browser storage is full, so recent changes may not be kept.'); }
-}
-
-const items = () => [...S.own, ...SEED];
-const item = id => items().find(x => x.id === id);
-const seller = h => {
-  const s = SELLERS.find(s => s.h === h);
-  if (s) return s;
-  const u = S.users.find(u => u.h === h);
-  return { h, n: u ? u.n : h, c: u?.c || '#556070', loc: '', bio: u?.bio || '', r: 0, rev: 0, sold: 0, fol: 0 };
-};
-const isSold = id => S.soldIds.includes(id);
-const likes = x => x.likes + (S.liked.includes(x.id) ? 1 : 0);
-const unread = () => Object.values(S.threads).filter(t => t.unread).length;
-const bagItems = () => S.bag.map(item).filter(x => x && !isSold(x.id));
-const firstName = () => (S.me?.n || '').split(' ')[0];
-
-/* ---------- Small UI pieces ---------- */
-function toast(msg) {
-  const t = $('#toast');
-  t.textContent = msg;
-  t.classList.add('show');
-  clearTimeout(t._t);
-  t._t = setTimeout(() => t.classList.remove('show'), 2600);
-}
-const av = (s, style = '') => `<span class="av" style="background:${esc(s.c)};${style}" aria-hidden="true">${esc((s.n || s.h || '?')[0].toUpperCase())}</span>`;
-const stars = r => r
-  ? `<span class="stars" aria-label="Rated ${r} out of 5">${'★'.repeat(Math.round(r))}${'☆'.repeat(5 - Math.round(r))}</span>`
-  : '<span class="muted small">New seller</span>';
-const pic = x => x.img ? `<img src="${esc(x.img)}" alt="">` : art(x.kind, BG[x.bg % BG.length], x.col);
-const tag = (x, cls = '') => `<span class="tag ${cls}">${x.was ? `<s aria-label="was ${money(x.was)}">${money(x.was)}</s>` : ''}<span>${money(x.price)}</span></span>`;
-const likeBtn = x => {
-  const on = S.liked.includes(x.id);
-  return `<button type="button" class="like" data-action="like" data-id="${esc(x.id)}" aria-pressed="${on}" aria-label="${on ? 'Remove from likes' : 'Save to likes'}: ${esc(x.title)}">${ICON.heart}</button>`;
-};
-const card = x => `<li class="card${isSold(x.id) ? ' is-sold' : ''}">
-  <div class="media">${pic(x)}${tag(x)}${likeBtn(x)}</div>
-  <h3><a href="#/item/${encodeURIComponent(x.id)}">${esc(x.title)}</a></h3>
-  <p class="meta">${esc(x.brand)}, size ${esc(x.size)}</p>
-</li>`;
-const grid = (list, emptyTitle = 'No items match', emptyText = 'Try another size, price or search word.', emptyAction = '') =>
-  list.length
-    ? `<ul class="grid">${list.map(card).join('')}</ul>`
-    : `<div class="empty"><h3>${emptyTitle}</h3><p>${emptyText}</p>${emptyAction}</div>`;
-
-/* ---------- Routing ---------- */
-const VIEWS = ['home', 'search', 'item', 'shop', 'sell', 'bag', 'inbox', 'me', 'likes', 'login'];
-function route() {
-  const parts = location.hash.replace(/^#\/?/, '').split('/');
-  const view = VIEWS.includes(parts[0]) ? parts[0] : 'home';
-  return { view, arg: decodeURIComponent(parts[1] || '') };
-}
-function nav(path) {
-  if (location.hash === path) render(true);
-  else location.hash = path;
-}
-function need(after) {
-  if (S.me) return true;
-  S.after = after || location.hash || '#/';
-  nav('#/login');
-  toast('Log in to continue');
-  return false;
-}
-
-/* ---------- Header, categories, tab bar ---------- */
-function chrome(r) {
-  const u = unread(), b = bagItems().length;
-  const inbox = $('#inboxLink'), bag = $('#bagLink'), likesLink = $('.actions [data-nav="likes"]');
-  likesLink.innerHTML = ICON.heart;
-  inbox.innerHTML = ICON.chat + (u ? `<span class="badge">${u}</span>` : '');
-  inbox.setAttribute('aria-label', u ? `Messages, ${u} unread` : 'Messages');
-  bag.innerHTML = ICON.bag + (b ? `<span class="badge">${b}</span>` : '');
-  bag.setAttribute('aria-label', b ? `Bag, ${b} item${b === 1 ? '' : 's'}` : 'Bag');
-  for (const a of document.querySelectorAll('.actions [data-nav]')) a.dataset.nav === r.view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
-
-  $('#acct').innerHTML = S.me
-    ? `<a class="acct-btn hide-sm" href="#/me" aria-label="Your profile">${av({ n: S.me.n, c: S.me.c && S.me.c !== '#172033' ? S.me.c : '#0f766e' }, 'width:34px;height:34px;font-size:.875rem')}</a>`
-    : `<a class="btn btn-line acct-login" href="#/login">Log in</a>`;
-
-  const catOn = ['home', 'search'].includes(r.view);
-  $('#cats').innerHTML = CATS.map(c =>
-    `<button type="button" class="chip" data-action="cat" data-cat="${c}" aria-pressed="${catOn && c === S.cat}">${c}</button>`).join('');
-
-  const tabs = [['home', '#/', 'Home', ICON.home], ['search', '#/search', 'Search', ICON.search],
-    ['sell', '#/sell', 'Sell', `<span class="plus">${ICON.plus}</span>`], ['inbox', '#/inbox', 'Inbox', ICON.chat],
-    [S.me ? 'me' : 'login', S.me ? '#/me' : '#/login', 'Profile', ICON.user]];
-  $('#tabbar').innerHTML = tabs.map(([v, href, label, icon]) =>
-    `<a href="${href}"${r.view === v ? ' aria-current="page"' : ''}>${icon}<span>${label}</span>${v === 'inbox' && u ? `<span class="badge" aria-label="${u} unread">${u}</span>` : ''}</a>`).join('');
-}
-
-/* ---------- Filtering ---------- */
-function filtered() {
-  const q = S.q.toLowerCase();
-  const list = items().filter(x =>
-    (S.cat === 'All' || x.cat === S.cat) &&
-    (!S.size || x.size === S.size) &&
-    (!S.max || x.price <= +S.max) &&
-    (!q || [x.title, x.brand, x.cat, x.size, x.cond].join(' ').toLowerCase().includes(q)));
-  if (S.sort === 'low') list.sort((a, b) => a.price - b.price);
-  else if (S.sort === 'high') list.sort((a, b) => b.price - a.price);
-  else if (S.sort === 'pop') list.sort((a, b) => likes(b) - likes(a));
-  // Sold items go last so buyers see what they can still get.
-  return list.sort((a, b) => isSold(a.id) - isSold(b.id));
-}
-
-/* ---------- Views ---------- */
-function profHead(s, count, actions) {
-  const fol = s.fol + (S.follow.includes(s.h) ? 1 : 0);
-  return `<section class="prof">${av(s)}
-    <div><h1>@${esc(s.h)}</h1><p class="small" style="margin-top:4px">${stars(s.r)} <span class="muted">${s.rev ? s.rev + ' reviews' : ''}${s.loc ? ', ' + esc(s.loc) : ''}</span></p></div>
-    <div class="prof-body">
-      <ul class="stats"><li><b>${count}</b><span>listings</span></li><li><b>${s.sold}</b><span>sold</span></li><li><b>${fol.toLocaleString()}</b><span>followers</span></li></ul>
-      ${s.bio ? `<p>${esc(s.bio)}</p>` : ''}
-      <div class="prof-actions">${actions}</div>
-    </div></section>`;
-}
-
-const V = {
-  home() {
-    const list = filtered();
-    if (S.cat !== 'All' || S.q) {
-      return `<div class="page-head"><div><h1>${esc(S.cat === 'All' ? 'All items' : S.cat)}</h1><p class="muted">${list.length} item${list.length === 1 ? '' : 's'}</p></div>
-        <a class="btn btn-line" href="#/search">Filter and sort</a></div>${grid(list)}`;
+  const store = {
+    get(k, d) {
+      try {
+        const v = localStorage.getItem(k);
+        return v === null ? d : JSON.parse(v);
+      } catch (_e) {
+        return d;
+      }
+    },
+    set(k, v) {
+      try {
+        localStorage.setItem(k, JSON.stringify(v));
+      } catch (_e) {
+        // Ignore storage quota errors in restricted/private mode
+      }
     }
-    const picks = ['s3', 's2', 's6'].map(item);
-    return `<section class="hero" aria-labelledby="hero-title">
-      <div>
-        <h1 id="hero-title">${S.me ? `Welcome back, ${esc(firstName())}.` : 'Sell it fast. Buy it pre-loved.'}</h1>
-        <p class="lede">Clothes from real closets. List an item in a minute, take offers, and chat with buyers before you ship.</p>
-        <div class="hero-cta">
-          <a class="btn btn-ink btn-lg" href="#/search">Shop all items</a>
-          <a class="btn btn-line btn-lg" href="#/sell">List an item</a>
-        </div>
-        <ul class="perks">
-          <li>${ICON.check}Free to list</li>
-          <li>${ICON.check}Make offers on anything</li>
-          <li>${ICON.check}Message sellers first</li>
-        </ul>
-      </div>
-      <div class="hero-tags">${picks.map(x => `<a class="hero-tag" href="#/item/${x.id}" aria-label="${esc(x.title)}, ${money(x.price)}"><div class="media" style="position:relative">${pic(x)}${tag(x)}</div></a>`).join('')}</div>
-    </section>
+  };
 
-    <section class="sec" aria-labelledby="sellers-title">
-      <div class="sec-head"><h2 id="sellers-title">Top sellers</h2></div>
-      <ul class="sellers">${SELLERS.map(s => `<li><a class="seller" href="#/shop/${encodeURIComponent(s.h)}">${av(s)}<span class="seller-name">@${esc(s.h)}</span><span class="seller-rate">★ ${s.r} (${s.rev})</span></a></li>`).join('')}</ul>
-    </section>
-
-    <section class="sec" aria-labelledby="new-title">
-      <div class="sec-head"><h2 id="new-title">New listings</h2><a href="#/search">Filter and sort</a></div>
-      ${grid(list)}
-    </section>`;
-  },
-
-  search() {
-    const active = S.size || S.max || S.q || S.cat !== 'All';
-    return `<div class="page-head"><h1>${S.q ? `Results for “${esc(S.q)}”` : 'Shop all items'}</h1></div>
-      <div class="filters">
-        <div class="field"><label for="fsize">Size</label><select id="fsize"><option value="">Any size</option>${SIZES.map(s => `<option${s === S.size ? ' selected' : ''}>${s}</option>`).join('')}</select></div>
-        <div class="field"><label for="fmax">Price</label><select id="fmax"><option value="">Any price</option>${[25, 50, 75, 100].map(p => `<option value="${p}"${String(p) === S.max ? ' selected' : ''}>Under $${p}</option>`).join('')}</select></div>
-        <div class="field"><label for="fsort">Sort by</label><select id="fsort">${[['new', 'Newest'], ['pop', 'Most liked'], ['low', 'Price, low to high'], ['high', 'Price, high to low']].map(([v, t]) => `<option value="${v}"${v === S.sort ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
-        ${active ? '<button type="button" class="btn btn-line" data-action="clear">Clear filters</button>' : ''}
-      </div>
-      <div id="results">${results()}</div>`;
-  },
-
-  item(id) {
-    const x = item(id);
-    if (!x) return `<div class="empty"><h1 style="font-size:1.5rem">This item isn’t available</h1><p>It may have been deleted by the seller.</p><a class="btn btn-ink" href="#/">Back to shopping</a></div>`;
-    const s = seller(x.seller), mine = S.me && x.seller === S.me.h, sold = isSold(x.id), inBag = S.bag.includes(x.id);
-    const when = x.days === 0 ? 'today' : x.days === 1 ? 'yesterday' : x.days + ' days ago';
-    const actions = mine
-      ? `<p class="notice">This is your listing.</p><button type="button" class="btn btn-line btn-block" data-action="delete" data-id="${esc(x.id)}" style="margin-top:10px">Delete listing</button>`
-      : sold
-        ? `<p class="notice">This item has sold.</p>`
-        : `<div class="buy-actions">
-            <button type="button" class="btn btn-go btn-lg" data-action="buy" data-id="${esc(x.id)}">Buy now</button>
-            <button type="button" class="btn btn-line" data-action="addbag" data-id="${esc(x.id)}"${inBag ? ' disabled' : ''}>${inBag ? 'In your bag' : 'Add to bag'}</button>
-            <button type="button" class="btn btn-line" data-action="offer" data-id="${esc(x.id)}">Make an offer</button>
-          </div>`;
-    const more = items().filter(y => y.seller === s.h && y.id !== x.id).slice(0, 4);
-    return `<button type="button" class="back" data-action="back">${ICON.back}Back</button>
-      <div class="detail">
-        <div class="media${sold ? ' is-sold' : ''}">${pic(x)}${likeBtn(x)}</div>
-        <div class="buybox">
-          <p class="brand">${esc(x.brand)}</p>
-          <h1>${esc(x.title)}</h1>
-          ${sold ? '' : tag(x, 'tag-lg')}
-          <ul class="facts"><li><span>Size</span>${esc(x.size)}</li><li><span>Condition</span>${esc(x.cond)}</li><li><span>Likes</span>${likes(x)}</li></ul>
-          ${actions}
-          <div class="who">
-            <a href="#/shop/${encodeURIComponent(s.h)}" aria-hidden="true" tabindex="-1">${av(s)}</a>
-            <div><a href="#/shop/${encodeURIComponent(s.h)}">@${esc(s.h)}</a><p class="small">${stars(s.r)} <span class="muted">${s.rev ? `(${s.rev})` : ''}</span></p></div>
-            ${mine ? '' : `<button type="button" class="btn btn-line" data-action="message" data-id="${esc(x.id)}">Message</button>`}
-          </div>
-          <h2 style="font-size:1.125rem;margin:24px 0 8px">Description</h2>
-          <p class="desc">${esc(x.desc || 'No description.')}</p>
-          <p class="listed">Listed ${when} in ${esc(x.cat)}</p>
-        </div>
-      </div>
-      ${more.length ? `<section class="sec"><div class="sec-head"><h2>More from @${esc(s.h)}</h2><a href="#/shop/${encodeURIComponent(s.h)}">See shop</a></div>${grid(more)}</section>` : ''}`;
-  },
-
-  shop(h) {
-    const s = seller(h), list = items().filter(x => x.seller === s.h), f = S.follow.includes(s.h);
-    return `<button type="button" class="back" data-action="back">${ICON.back}Back</button>
-      ${profHead(s, list.length, S.me && S.me.h === s.h ? '<a class="btn btn-line" href="#/me">Go to your profile</a>' : `<button type="button" class="btn ${f ? 'btn-line' : 'btn-ink'}" data-action="follow" data-h="${esc(s.h)}" aria-pressed="${f}">${f ? 'Following' : 'Follow'}</button>`)}
-      <h2 class="sr-only">Listings</h2>${grid(list, 'No listings yet', 'This seller hasn’t listed anything.')}`;
-  },
-
-  me() {
-    if (!S.me) { S.after = '#/me'; return V.login(); }
-    const u = { ...S.me, c: S.me.c && S.me.c !== '#172033' ? S.me.c : '#0f766e', r: 0, rev: 0, sold: S.orders.length, fol: 0, loc: '' };
-    const list = S.own.filter(x => x.seller === S.me.h), tab = S.ptab;
-    const body = tab === 'shop'
-      ? grid(list, 'Your shop is empty', 'List something you don’t wear any more. It takes about a minute.', '<a class="btn btn-go" href="#/sell">List an item</a>')
-      : tab === 'likes'
-        ? grid(items().filter(x => S.liked.includes(x.id)), 'No likes yet', 'Tap the heart on any item to save it here.')
-        : S.orders.length
-          ? `<div class="panel">${S.orders.map(o => { const x = item(o.id) || { kind: 'tee', bg: 0, col: '#999' }; return `<div class="line"><span class="media">${pic(x)}</span><div><strong>${esc(o.title)}</strong><p class="muted small">Order ${esc(o.no)}, ${esc(o.date)}</p></div><span class="price">${money(o.price)}</span></div>`; }).join('')}</div>`
-          : `<div class="empty"><h3>No purchases yet</h3><p>Items you buy will show up here.</p><a class="btn btn-ink" href="#/">Start shopping</a></div>`;
-    return `${profHead(u, list.length, '<button type="button" class="btn btn-line" data-action="edit">Edit profile</button><button type="button" class="btn btn-line" data-action="logout">Log out</button>')}
-      <div class="tabs" role="tablist" aria-label="Profile sections">${[['shop', 'Your shop'], ['likes', 'Likes'], ['orders', 'Purchases']].map(([k, l]) =>
-        `<button type="button" role="tab" data-action="ptab" data-tab="${k}" aria-selected="${tab === k}">${l}</button>`).join('')}</div>
-      <div role="tabpanel">${body}</div>`;
-  },
-
-  likes() {
-    return `<div class="page-head"><h1>Likes</h1></div>${grid(items().filter(x => S.liked.includes(x.id)), 'No likes yet', 'Tap the heart on any item to save it here.', '<a class="btn btn-ink" href="#/">Browse items</a>')}`;
-  },
-
-  login() {
-    const login = (S.authTab || 'login') === 'login';
-    return `<div class="auth panel">
-      <div class="tabs" role="tablist" aria-label="Account">${[['login', 'Log in'], ['signup', 'Sign up']].map(([k, t]) =>
-        `<button type="button" role="tab" data-action="atab" data-tab="${k}" aria-selected="${(S.authTab || 'login') === k}">${t}</button>`).join('')}</div>
-      <h1>${login ? 'Welcome back' : 'Create your account'}</h1>
-      <p class="muted" style="margin-bottom:18px">${login ? 'Log in to buy, sell and message sellers.' : 'It’s free, and you can list your first item right after.'}</p>
-      <form id="aform" novalidate>
-        ${login ? '' : `<div class="field"><label for="an">Full name</label><input class="input" id="an" autocomplete="name"></div>
-        <div class="field"><label for="ah">Username</label><input class="input" id="ah" autocomplete="username" placeholder="e.g. sam.closet" aria-describedby="ahh"><span class="hint" id="ahh">3 to 20 letters, numbers, dots or underscores.</span></div>`}
-        <div class="field"><label for="ae">Email</label><input class="input" id="ae" type="email" autocomplete="email" inputmode="email"></div>
-        <div class="field"><label for="ap">Password</label><input class="input" id="ap" type="password" autocomplete="${login ? 'current-password' : 'new-password'}"${login ? '' : ' aria-describedby="aph"'}>${login ? '' : '<span class="hint" id="aph">At least 6 characters.</span>'}</div>
-        <p class="err" id="aerr" role="alert"></p>
-        <button class="btn btn-ink btn-lg btn-block">${login ? 'Log in' : 'Create account'}</button>
-      </form>
-      ${login ? '<div class="demo">Trying it out? <button type="button" class="link-btn" data-action="demo">Use the demo account</button></div>' : ''}
-    </div>`;
-  },
-
-  sell() {
-    if (!S.me) {
-      return `<div class="empty"><h1 style="font-size:1.5rem">Log in to start selling</h1><p>Listing is free. Create an account or log in to post your first item.</p><button type="button" class="btn btn-ink" data-action="need" data-after="#/sell">Log in or sign up</button></div>`;
+  function renderMedia(item, fallbackHtml) {
+    const src = (item && (item.photo || (typeof item.img === 'string' && item.img.startsWith('data:image/') ? item.img : ''))) || '';
+    if (src) {
+      return `<img src="${src}" alt="${esc(item.title || 'Listing photo')}" loading="lazy">`;
     }
-    return `<div class="page-head"><div><h1>List an item</h1><p class="muted">Clear photos and an honest description sell faster.</p></div></div>
-      <div class="sell-grid">
-        <form id="lform" class="panel" novalidate>
-          <div class="field"><span style="font-weight:600;font-size:.9375rem">Photo</span>
-            <label class="drop" for="lp">${S.draftImg ? `<img class="drop-thumb" src="${esc(S.draftImg)}" alt="Your photo">` : ICON.camera}<strong>${S.draftImg ? 'Change photo' : 'Add a photo'}</strong><span class="hint">Optional. JPG or PNG. Without one, a drawing is used.</span>
-            <input id="lp" type="file" accept="image/*"></label></div>
-          <div class="field"><label for="lt">Title</label><input class="input" id="lt" maxlength="60" placeholder="e.g. Vintage denim jacket"></div>
-          <div class="field"><label for="ld">Description</label><textarea id="ld" maxlength="600" placeholder="Fit, measurements, any flaws"></textarea></div>
-          <div class="two">
-            <div class="field"><label for="lc">Category</label><select id="lc">${CATS.slice(1).map(c => `<option>${c}</option>`).join('')}</select></div>
-            <div class="field"><label for="lb">Brand</label><input class="input" id="lb" maxlength="40" placeholder="e.g. Levi’s"></div>
-          </div>
-          <div class="two">
-            <div class="field"><label for="ls">Size</label><select id="ls">${SIZES.map(s => `<option${s === 'M' ? ' selected' : ''}>${s}</option>`).join('')}</select></div>
-            <div class="field"><label for="lo">Condition</label><select id="lo">${CONDITIONS.map(c => `<option${c === 'Good' ? ' selected' : ''}>${c}</option>`).join('')}</select></div>
-          </div>
-          <div class="field"><label for="lpr">Price (USD)</label><input class="input" id="lpr" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="0"></div>
-          <p class="err" id="lerr" role="alert"></p>
-          <button class="btn btn-go btn-lg btn-block">Post listing</button>
-        </form>
-        <div class="preview"><p class="preview-label">How buyers will see it</p><ul class="grid" style="grid-template-columns:1fr" id="pv"></ul></div>
-      </div>`;
-  },
+    return fallbackHtml;
+  }
 
-  bag() {
-    const list = bagItems();
-    if (!list.length) return `<div class="page-head"><h1>Your bag</h1></div><div class="empty"><h3>Your bag is empty</h3><p>Items you add will wait here until you check out.</p><a class="btn btn-ink" href="#/">Start shopping</a></div>`;
-    const sub = list.reduce((a, x) => a + x.price, 0), ship = 5.5, total = sub + ship;
-    return `<div class="page-head"><h1>Your bag</h1></div>
-      <div class="checkout">
+  /* ---------- Catalog & Reference Data ---------- */
+  const CATS = ['All', 'Women', 'Men', 'Vintage', 'Streetwear', 'Shoes', 'Accessories'];
+  const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'UK 6', 'UK 9', 'One size'];
+  const CONDITIONS = ['New with tags', 'Like new', 'Good', 'Fair'];
+  const KIND_CAT = {
+    tee: 'Men',
+    jacket: 'Vintage',
+    dress: 'Women',
+    hoodie: 'Streetwear',
+    bag: 'Accessories',
+    shoe: 'Shoes',
+    jeans: 'Women',
+    cap: 'Accessories'
+  };
+
+  const BG = [
+    ['#e8eef5', '#c8d6e5'],
+    ['#f5ece3', '#e2ccb5'],
+    ['#e5f2ec', '#c3dfd2'],
+    ['#f7e8ec', '#e5c5ce'],
+    ['#ece8f7', '#d0c6ec'],
+    ['#f7f1d9', '#e6d89c'],
+    ['#e3f1f5', '#bddbe4'],
+    ['#f2e9e4', '#d8c3b8']
+  ];
+
+  const SELLERS = [
+    { h: '@maya.thrifts', n: 'Maya Lin', r: 4.9, c: 212, col: '#2a6f97', bio: 'Curated basics, dresses & weekend layers from Austin.' },
+    { h: '@oldsoulvintage', n: 'Devon Brooks', r: 4.8, c: 98, col: '#9c4a27', bio: '90s denim, workwear jackets & heavyweight tees.' },
+    { h: '@lenas.closet', n: 'Lena Novak', r: 5.0, c: 41, col: '#2d7a5f', bio: 'Minimalist wardrobe staples, barely worn.' },
+    { h: '@jun.streetwear', n: 'Jun Park', r: 4.7, c: 150, col: '#5b4b8a', bio: 'Hoodies, court sneakers & graphic streetwear drops.' },
+    { h: '@priya.picks', n: 'Priya Nair', r: 4.9, c: 77, col: '#b0416e', bio: 'Structured bags, caps & everyday accessories.' },
+    { h: '@tomsrack', n: 'Tom Gallagher', r: 4.6, c: 33, col: '#7c5c28', bio: 'Rotational sneakers, tees & easy layers.' }
+  ];
+
+  const RAW = [
+    ['t1', 'Washed black band tee', 'tee', 'Gildan', 'M', 28, 0, 'Good', '@oldsoulvintage', '#2d3138', 0, 19, 2, 'Soft faded charcoal cotton tee with relaxed boxy fit and slight vintage wash.'],
+    ['t2', 'Corduroy trucker jacket', 'jacket', "Levi's", 'L', 74, 90, 'Like new', '@oldsoulvintage', '#8c5332', 1, 44, 1, 'Warm tan corduroy jacket with button front, chest pockets, and clean collar.'],
+    ['t3', 'Floral slip midi dress', 'dress', 'Reformation', 'S', 58, 0, 'Like new', '@maya.thrifts', '#b85d79', 3, 37, 1, 'Lightweight bias-cut midi dress with delicate floral print and adjustable straps.'],
+    ['t4', 'Oversized grey hoodie', 'hoodie', 'Champion', 'XL', 40, 0, 'Good', '@jun.streetwear', '#6e7785', 2, 24, 3, 'Heavyweight fleece pullover hoodie with roomy sleeves and soft brushed interior.'],
+    ['t5', 'Leather shoulder bag', 'bag', 'Coach', 'One size', 95, 120, 'Like new', '@priya.picks', '#5c3a28', 4, 61, 1, 'Smooth leather shoulder bag with zip top closure and clean strap hardware.'],
+    ['t6', 'Retro court sneakers', 'shoe', 'Adidas', 'UK 9', 55, 0, 'Good', '@jun.streetwear', '#2b547e', 6, 31, 4, 'Low-top retro court shoes in crisp white and navy accents with light outsole wear.'],
+    ['t7', 'Straight leg light jeans', 'jeans', "Levi's", 'S', 45, 0, 'Good', '@lenas.closet', '#6b9ac4', 0, 29, 2, 'Classic high-rise straight leg denim in a sun-washed light blue finish.'],
+    ['t8', 'Embroidered dad cap', 'cap', 'Nike', 'One size', 18, 0, 'New with tags', '@priya.picks', '#2e6f5e', 5, 15, 1, 'Unstructured six-panel cotton cap with tonal stitching and adjustable strap.'],
+    ['t9', 'Sage linen tee', 'tee', 'Uniqlo', 'L', 22, 0, 'Like new', '@lenas.closet', '#5b8266', 2, 18, 3, 'Breathable linen-blend crewneck tee in soft sage green for warm weather.'],
+    ['t10', 'Chore jacket, faded navy', 'jacket', 'Carhartt', 'M', 88, 0, 'Good', '@oldsoulvintage', '#243b55', 6, 52, 2, 'Durable workwear chore coat in faded navy with utility pockets and sturdy weave.'],
+    ['t11', 'Black satin mini dress', 'dress', 'Zara', 'XS', 26, 35, 'New with tags', '@maya.thrifts', '#23262d', 3, 22, 5, 'Sleek satin mini dress with cowl neckline; tags still attached.'],
+    ['t12', 'Purple zip hoodie', 'hoodie', 'Stüssy', 'M', 62, 0, 'Like new', '@jun.streetwear', '#6a4c93', 4, 41, 2, 'Full-zip fleece hoodie in rich plum purple with ribbed cuffs and hem.'],
+    ['t13', 'Chunky white trainers', 'shoe', 'New Balance', 'UK 6', 48, 0, 'Good', '@maya.thrifts', '#4b5563', 0, 27, 4, 'Cushioned everyday runners in white and neutral grey with plenty of tread left.'],
+    ['t14', 'Baggy dark denim', 'jeans', 'Carhartt', 'L', 50, 0, 'Good', '@tomsrack', '#29384c', 1, 33, 3, 'Loose-fit dark wash denim trousers with relaxed leg opening.'],
+    ['t15', 'Mini tote, mustard', 'bag', 'Vintage', 'One size', 30, 0, 'Good', '@priya.picks', '#b5891c', 5, 20, 6, 'Compact everyday tote in warm mustard tone with double carry handles.'],
+    ['t16', 'Faded red tee', 'tee', 'Fruit of the Loom', 'S', 20, 0, 'Fair', '@tomsrack', '#9e3b33', 7, 12, 7, 'Well-loved vintage-style red tee with soft patina and minor hem wear.']
+  ];
+
+  const DEFAULT_ITEMS = RAW.map(([id, title, kind, brand, size, price, was, cond, seller, col, bgIdx, likes, days, desc]) => ({
+    id,
+    title,
+    kind,
+    cat: KIND_CAT[kind] || 'All',
+    brand,
+    size,
+    price,
+    was,
+    cond,
+    seller,
+    col,
+    bg: Number(bgIdx) || 0,
+    likes,
+    days,
+    desc,
+    photo: ''
+  }));
+
+  /* ---------- Illustration Generator (art) ---------- */
+  function art(kind, col = '#2a6f97', bgIdx = 0) {
+    const [c1, c2] = BG[Number(bgIdx) % BG.length] || BG[0];
+    const safeCol = esc(col);
+    const gid = 'g' + Math.abs(slug(`${kind}-${col}-${bgIdx}`).split('').reduce((a, ch) => ((a << 5) - a) + ch.charCodeAt(0), 0));
+    let body = '';
+
+    if (kind === 'tee') {
+      body = `<path d="M22 24h20l8 7-6 6-4-3v18H24V34l-4 3-6-6 8-7z" fill="${safeCol}" stroke="#172033" stroke-width="2" stroke-linejoin="round"/><path d="M27 24c0 3 2.2 5 5 5s5-2 5-5" fill="none" stroke="#172033" stroke-width="2"/>`;
+    } else if (kind === 'jacket') {
+      body = `<path d="M23 20l9 5 9-5 9 8-4 8-4-2v21H20V34l-4 2-4-8 11-8z" fill="${safeCol}" stroke="#172033" stroke-width="2" stroke-linejoin="round"/><line x1="32" y1="25" x2="32" y2="52" stroke="#172033" stroke-width="1.8"/><rect x="23" y="34" width="6" height="7" rx="1.5" fill="none" stroke="#172033" stroke-width="1.6"/><rect x="35" y="34" width="6" height="7" rx="1.5" fill="none" stroke="#172033" stroke-width="1.6"/>`;
+    } else if (kind === 'dress') {
+      body = `<path d="M25 16v6l-4 7 6 3-5 22h20l-5-22 6-3-4-7v-6" fill="${safeCol}" stroke="#172033" stroke-width="2" stroke-linejoin="round"/><line x1="25" y1="22" x2="39" y2="22" stroke="#172033" stroke-width="1.8"/>`;
+    } else if (kind === 'hoodie') {
+      body = `<path d="M21 22c0-5 5-8 11-8s11 3 11 8l7 7-5 6-4-3v20H18V32l-4 3-5-6 12-7z" fill="${safeCol}" stroke="#172033" stroke-width="2" stroke-linejoin="round"/><path d="M25 22c1.5 4 4 6 7 6s5.5-2 7-6" fill="none" stroke="#172033" stroke-width="1.8"/><line x1="29" y1="28" x2="29" y2="37" stroke="#172033" stroke-width="1.6"/><line x1="35" y1="28" x2="35" y2="37" stroke="#172033" stroke-width="1.6"/>`;
+    } else if (kind === 'bag') {
+      body = `<path d="M24 26v-5a8 8 0 0 1 16 0v5" fill="none" stroke="#172033" stroke-width="2.2" stroke-linecap="round"/><rect x="16" y="25" width="32" height="25" rx="5" fill="${safeCol}" stroke="#172033" stroke-width="2"/><line x1="16" y1="33" x2="48" y2="33" stroke="#172033" stroke-width="1.6"/><circle cx="32" cy="33" r="2.2" fill="#ffd43b" stroke="#172033" stroke-width="1.4"/>`;
+    } else if (kind === 'shoe') {
+      body = `<path d="M13 42l8-11 7 4 6-5 15 6c2.5 1 3.5 3.5 3 6H13z" fill="${safeCol}" stroke="#172033" stroke-width="2" stroke-linejoin="round"/><rect x="12" y="42" width="40" height="5" rx="2.5" fill="#ffffff" stroke="#172033" stroke-width="2"/><path d="M31 32l4 3M35 30l4 3" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round"/>`;
+    } else if (kind === 'jeans') {
+      body = `<path d="M20 17h24l2 35H35l-3-21-3 21H18l2-35z" fill="${safeCol}" stroke="#172033" stroke-width="2" stroke-linejoin="round"/><line x1="20" y1="23" x2="44" y2="23" stroke="#172033" stroke-width="1.6"/><line x1="32" y1="23" x2="32" y2="31" stroke="#172033" stroke-width="1.6"/>`;
+    } else {
+      body = `<path d="M16 38c0-10 7-17 16-17s16 7 16 17H16z" fill="${safeCol}" stroke="#172033" stroke-width="2" stroke-linejoin="round"/><path d="M12 38h40c0 3-4 5-20 5s-20-2-20-5z" fill="#ffffff" stroke="#172033" stroke-width="2" stroke-linejoin="round"/><circle cx="32" cy="21" r="2.2" fill="#172033"/>`;
+    }
+
+    return `<svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs><rect width="64" height="64" fill="url(#${gid})"/>${body}</svg>`;
+  }
+
+  /* ---------- Persistent State (S) ---------- */
+  const STORAGE_KEY = 'sellit.v1.state';
+  const DEMO_USER = { h: '@demo.buyer', n: 'Demo Shopper', bio: 'Thrift hunter & occasional seller.' };
+
+  function defaultState() {
+    return {
+      user: null,
+      users: [DEMO_USER],
+      own: [],
+      likes: [],
+      bag: [],
+      orders: [],
+      soldIds: [],
+      threads: {
+        '@maya.thrifts:t3': [
+          { from: '@maya.thrifts', text: 'Hey! The slip midi dress is in great shape with zero snags.', time: 'Yesterday' }
+        ]
+      },
+      ptab: 'shop',
+      draftPhoto: '',
+      draftName: ''
+    };
+  }
+
+  const S = Object.assign(defaultState(), store.get(STORAGE_KEY, {}));
+  if (!Array.isArray(S.own)) S.own = [];
+  if (!Array.isArray(S.likes)) S.likes = [];
+  if (!Array.isArray(S.bag)) S.bag = [];
+  if (!Array.isArray(S.orders)) S.orders = [];
+  if (!Array.isArray(S.soldIds)) S.soldIds = [];
+  if (!S.threads || typeof S.threads !== 'object') S.threads = {};
+  if (typeof S.draftPhoto !== 'string') S.draftPhoto = '';
+  if (typeof S.draftName !== 'string') S.draftName = '';
+
+  function save() {
+    store.set(STORAGE_KEY, {
+      user: S.user,
+      users: S.users,
+      own: S.own,
+      likes: S.likes,
+      bag: S.bag,
+      orders: S.orders,
+      soldIds: S.soldIds,
+      threads: S.threads,
+      ptab: S.ptab
+    });
+  }
+
+  function allItems() {
+    return [...S.own, ...DEFAULT_ITEMS];
+  }
+
+  function item(id) {
+    return allItems().find(x => x.id === id) || null;
+  }
+
+  function seller(handle) {
+    return SELLERS.find(s => s.h === handle) || {
+      h: handle || '@seller',
+      n: (handle || 'Seller').replace(/^@/, ''),
+      r: 4.8,
+      c: 12,
+      col: '#2a6f97',
+      bio: 'Independent seller on Sellit.'
+    };
+  }
+
+  function bagItems() {
+    return S.bag.map(id => item(id)).filter(Boolean);
+  }
+
+  function isSold(id) {
+    return S.soldIds.includes(id);
+  }
+
+  function initials(name) {
+    const parts = String(name || 'U').trim().split(/\s+/);
+    return ((parts[0] && parts[0][0]) || '') + ((parts[1] && parts[1][0]) || (parts[0] && parts[0][1]) || '');
+  }
+
+  function stars(r) {
+    const full = Math.round(Number(r) || 4.8);
+    return '★'.repeat(Math.max(1, Math.min(5, full))) + '☆'.repeat(Math.max(0, 5 - full));
+  }
+
+  /* ---------- Navigation & Toast ---------- */
+  let toastTimer = 0;
+  function toast(msg) {
+    const el = $('#toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+  }
+
+  function nav(hash) {
+    const target = hash.startsWith('#') ? hash : '#' + hash;
+    if (location.hash === target) {
+      render();
+    } else {
+      location.hash = target;
+    }
+  }
+
+  function route() {
+    const raw = (location.hash || '#/').replace(/^#/, '');
+    const parts = raw.split('/').filter(Boolean);
+    return {
+      path: parts[0] || '',
+      arg: parts[1] ? decodeURIComponent(parts[1]) : ''
+    };
+  }
+
+  function need(returnHash) {
+    if (S.user) return true;
+    const next = encodeURIComponent(returnHash || location.hash || '#/');
+    nav(`#/login?next=${next}`);
+    return false;
+  }
+
+  /* ---------- Component Builders ---------- */
+  function cardHtml(x, opts = {}) {
+    const sold = isSold(x.id);
+    const liked = S.likes.includes(x.id);
+    const fallbackSvg = art(x.kind, x.col, x.bg);
+    const mediaContent = renderMedia(x, fallbackSvg);
+    const priceTag = x.was > x.price
+      ? `<span class="tag">${money(x.price)} <s>${money(x.was)}</s></span>`
+      : `<span class="tag">${money(x.price)}</span>`;
+    const linkHref = opts.staticCard ? 'javascript:void(0)' : `#/item/${encodeURIComponent(x.id)}`;
+
+    return `<li class="card">
+      <div class="${sold ? 'is-sold' : ''}">
+        <div class="media">${mediaContent}${priceTag}</div>
+        ${opts.noLike ? '' : `<button type="button" class="like" data-like="${esc(x.id)}" aria-label="${liked ? 'Unlike' : 'Like'} ${esc(x.title)}" aria-pressed="${liked}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.2-4.6-9.5-9.2C.7 8.1 3.1 4 7.1 4c2.1 0 3.9 1.1 4.9 2.7C13 5.1 14.8 4 16.9 4c4 0 6.4 4.1 4.6 7.8C19.2 16.4 12 21 12 21z"/></svg>
+        </button>`}
+        <h3><a href="${linkHref}">${esc(x.title)}</a></h3>
+        <p class="meta">${esc(x.brand)}, size ${esc(x.size)}</p>
+      </div>
+    </li>`;
+  }
+
+  /* ---------- Chrome & Views ---------- */
+  function syncChrome(currentPath) {
+    const q = new URLSearchParams((location.hash.split('?')[1]) || '').get('q') || '';
+    const searchInp = $('#q');
+    if (searchInp && document.activeElement !== searchInp && searchInp.value !== q) {
+      searchInp.value = q;
+    }
+
+    const catsEl = $('#cats');
+    if (catsEl) {
+      const activeCat = new URLSearchParams((location.hash.split('?')[1]) || '').get('cat') || 'All';
+      catsEl.innerHTML = CATS.map(c => {
+        const pressed = c.toLowerCase() === activeCat.toLowerCase();
+        const href = c === 'All' ? '#/shop' : `#/shop?cat=${encodeURIComponent(c)}`;
+        return `<a class="chip" href="${href}" aria-pressed="${pressed}">${esc(c)}</a>`;
+      }).join('');
+    }
+
+    const bagCount = bagItems().length;
+    const msgCount = Object.keys(S.threads).length;
+    $$('[data-bag-badge]').forEach(b => {
+      b.textContent = String(bagCount);
+      b.hidden = bagCount === 0;
+    });
+    $$('[data-msg-badge]').forEach(b => {
+      b.textContent = String(msgCount);
+      b.hidden = msgCount === 0;
+    });
+
+    const acctEl = $('#acct');
+    if (acctEl) {
+      if (S.user) {
+        acctEl.innerHTML = `<a class="acct-btn av" href="#/me" style="background:${esc(S.user.col || '#2a6f97')}" aria-label="Your profile">${esc(initials(S.user.n))}</a>`;
+      } else {
+        acctEl.innerHTML = `
+          <a class="btn btn-line acct-login" href="#/login">Log in</a>
+          <a class="icon-btn acct-icon-only" href="#/login" aria-label="Log in">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+          </a>`;
+      }
+    }
+
+    $$('.site-header .icon-btn, .tabbar a').forEach(el => {
+      const href = el.getAttribute('href') || '';
+      const matched =
+        (currentPath === '' && href === '#/') ||
+        (currentPath === 'likes' && href === '#/likes') ||
+        (currentPath === 'inbox' && href === '#/inbox') ||
+        (currentPath === 'bag' && href === '#/bag') ||
+        (currentPath === 'me' && href === '#/me') ||
+        (currentPath === 'sell' && href === '#/sell');
+      if (matched) {
+        el.setAttribute('aria-current', 'page');
+      } else {
+        el.removeAttribute('aria-current');
+      }
+    });
+  }
+
+  function viewHome() {
+    const heroShowcase = DEFAULT_ITEMS.slice(0, 3).map(x => `
+      <a class="hero-tag" href="#/item/${encodeURIComponent(x.id)}">
+        <div class="media">
+          ${renderMedia(x, art(x.kind, x.col, x.bg))}
+          <span class="tag">${x.was > x.price ? `${money(x.price)} <s>${money(x.was)}</s>` : money(x.price)}</span>
+        </div>
+      </a>`).join('');
+
+    const sellersHtml = SELLERS.map(s => `
+      <li>
+        <a class="seller" href="#/shop?seller=${encodeURIComponent(s.h)}">
+          <span class="av" style="background:${esc(s.col)}">${esc(initials(s.n))}</span>
+          <span class="seller-name">${esc(s.h)}</span>
+          <span class="seller-rate"><span class="stars">${stars(s.r)}</span> ${s.r.toFixed(1)} (${s.c})</span>
+        </a>
+      </li>`).join('');
+
+    const listingsHtml = allItems().map(x => cardHtml(x)).join('');
+
+    return `
+      <section class="hero">
         <div>
-          <div class="panel" style="margin-bottom:16px">${list.map(x => `<div class="line">
-            <a class="media" href="#/item/${encodeURIComponent(x.id)}" tabindex="-1" aria-hidden="true">${pic(x)}</a>
-            <div><a href="#/item/${encodeURIComponent(x.id)}">${esc(x.title)}</a><p class="muted small">Size ${esc(x.size)}, from @${esc(x.seller)}</p>
-              <button type="button" class="link-btn small" data-action="remove" data-id="${esc(x.id)}">Remove<span class="sr-only"> ${esc(x.title)}</span></button></div>
-            <span class="price">${money(x.price)}</span></div>`).join('')}</div>
-          <form id="cform" class="panel" novalidate>
-            <h2>Delivery address</h2>
-            <div class="field"><label for="cn">Full name</label><input class="input" id="cn" autocomplete="name" value="${esc(S.me?.n || '')}"></div>
-            <div class="field"><label for="ca">Street address</label><input class="input" id="ca" autocomplete="street-address"></div>
-            <div class="two">
-              <div class="field"><label for="cc">City</label><input class="input" id="cc" autocomplete="address-level2"></div>
-              <div class="field"><label for="cz">ZIP code</label><input class="input" id="cz" autocomplete="postal-code" inputmode="numeric" maxlength="10"></div>
+          <h1>Sell it fast. Buy it pre-loved.</h1>
+          <p class="lede">Clothes from real closets. List an item in a minute, take offers, and chat with buyers before you ship.</p>
+          <div class="hero-cta">
+            <a class="btn btn-go btn-lg" href="#/shop">Shop all items</a>
+            <a class="btn btn-line btn-lg" href="#/sell">List an item</a>
+          </div>
+          <ul class="perks">
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Free to list</li>
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Make offers on anything</li>
+            <li><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Message sellers first</li>
+          </ul>
+        </div>
+        <div class="hero-tags" aria-label="Featured price tags">${heroShowcase}</div>
+      </section>
+
+      <section class="sec">
+        <div class="sec-head">
+          <h2>Top sellers</h2>
+          <a href="#/shop">See all</a>
+        </div>
+        <ul class="sellers">${sellersHtml}</ul>
+      </section>
+
+      <section class="sec">
+        <div class="sec-head">
+          <h2>New listings</h2>
+          <a href="#/shop">Filter and sort</a>
+        </div>
+        <ul class="grid">${listingsHtml}</ul>
+      </section>`;
+  }
+
+  function viewShop() {
+    const params = new URLSearchParams((location.hash.split('?')[1]) || '');
+    const cat = params.get('cat') || 'All';
+    const q = (params.get('q') || '').trim().toLowerCase();
+    const sellerFilter = params.get('seller') || '';
+    const condFilter = params.get('cond') || '';
+    const sortBy = params.get('sort') || 'new';
+
+    let items = allItems().filter(x => {
+      if (cat !== 'All' && x.cat.toLowerCase() !== cat.toLowerCase()) return false;
+      if (sellerFilter && x.seller !== sellerFilter) return false;
+      if (condFilter && x.cond !== condFilter) return false;
+      if (q) {
+        const hay = `${x.title} ${x.brand} ${x.size} ${x.cat} ${x.cond} ${x.seller}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (sortBy === 'low') items = [...items].sort((a, b) => a.price - b.price);
+    else if (sortBy === 'high') items = [...items].sort((a, b) => b.price - a.price);
+    else if (sortBy === 'popular') items = [...items].sort((a, b) => b.likes - a.likes);
+    else items = [...items].sort((a, b) => a.days - b.days);
+
+    const heading = sellerFilter ? `Listings from ${sellerFilter}` : (cat === 'All' ? 'Shop all items' : cat);
+
+    return `
+      <div class="page-head">
+        <div>
+          <h1 tabindex="-1">${esc(heading)}</h1>
+          <p class="muted">Browse pre-loved pieces, filter by condition or price, and make an offer.</p>
+        </div>
+      </div>
+
+      <form class="filters" id="filterForm">
+        <div class="field">
+          <label for="fCat">Category</label>
+          <select id="fCat" name="cat">
+            ${CATS.map(c => `<option value="${esc(c)}" ${c === cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label for="fCond">Condition</label>
+          <select id="fCond" name="cond">
+            <option value="">Any condition</option>
+            ${CONDITIONS.map(c => `<option value="${esc(c)}" ${c === condFilter ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label for="fSort">Sort by</label>
+          <select id="fSort" name="sort">
+            <option value="new" ${sortBy === 'new' ? 'selected' : ''}>Newest first</option>
+            <option value="low" ${sortBy === 'low' ? 'selected' : ''}>Price: low to high</option>
+            <option value="high" ${sortBy === 'high' ? 'selected' : ''}>Price: high to low</option>
+            <option value="popular" ${sortBy === 'popular' ? 'selected' : ''}>Most liked</option>
+          </select>
+        </div>
+        <button type="submit" class="btn btn-ink">Apply</button>
+        <a class="btn btn-line" href="#/shop">Reset</a>
+      </form>
+
+      <p class="count">${items.length} ${items.length === 1 ? 'item' : 'items'}${q ? ` matching “${esc(q)}”` : ''}</p>
+      ${items.length
+        ? `<ul class="grid">${items.map(x => cardHtml(x)).join('')}</ul>`
+        : `<div class="empty"><h2>No items found</h2><p>Try clearing your search or changing the category filter.</p><a class="btn btn-go" href="#/shop">Show all items</a></div>`}`;
+  }
+
+  function viewItem(id) {
+    const x = item(id);
+    if (!x) {
+      return `<div class="empty"><h2>Item not found</h2><p>This listing may have been removed.</p><a class="btn btn-go" href="#/">Back home</a></div>`;
+    }
+    const sl = seller(x.seller);
+    const liked = S.likes.includes(x.id);
+    const sold = isSold(x.id);
+    const inBag = S.bag.includes(x.id);
+    const mediaHtml = renderMedia(x, art(x.kind, x.col, x.bg));
+
+    return `
+      <a class="back" href="#/shop">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+        Back to items
+      </a>
+      <div class="detail">
+        <div class="media ${sold ? 'is-sold' : ''}">
+          ${mediaHtml}
+          <button type="button" class="like" data-like="${esc(x.id)}" aria-label="${liked ? 'Unlike' : 'Like'} ${esc(x.title)}" aria-pressed="${liked}">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.2-4.6-9.5-9.2C.7 8.1 3.1 4 7.1 4c2.1 0 3.9 1.1 4.9 2.7C13 5.1 14.8 4 16.9 4c4 0 6.4 4.1 4.6 7.8C19.2 16.4 12 21 12 21z"/></svg>
+          </button>
+        </div>
+        <div class="buybox">
+          <div class="brand">${esc(x.brand)}</div>
+          <h1 tabindex="-1">${esc(x.title)}</h1>
+          <span class="tag tag-lg">${x.was > x.price ? `${money(x.price)} <s>${money(x.was)}</s>` : money(x.price)}</span>
+          <ul class="facts">
+            <li><span>Size</span>${esc(x.size)}</li>
+            <li><span>Condition</span>${esc(x.cond)}</li>
+            <li><span>Category</span>${esc(x.cat)}</li>
+          </ul>
+          <p class="desc">${esc(x.desc)}</p>
+          <p class="listed">Listed ${x.days === 0 ? 'today' : `${x.days}d ago`} · ${x.likes + (liked ? 1 : 0)} likes</p>
+
+          <div class="buy-actions">
+            ${sold
+              ? `<button type="button" class="btn btn-line btn-lg" disabled>Sold</button>`
+              : `<button type="button" class="btn btn-go btn-lg" data-add-bag="${esc(x.id)}">${inBag ? 'In your bag — Go to bag' : 'Add to bag'}</button>
+                 <button type="button" class="btn btn-line" data-open-offer="${esc(x.id)}">Make an offer</button>
+                 <a class="btn btn-line" href="#/inbox/${encodeURIComponent(x.id)}">Message seller</a>`}
+          </div>
+
+          <div class="who">
+            <span class="av" style="background:${esc(sl.col)}">${esc(initials(sl.n))}</span>
+            <div>
+              <a href="#/shop?seller=${encodeURIComponent(sl.h)}">${esc(sl.h)}</a>
+              <p class="muted small"><span class="stars">${stars(sl.r)}</span> ${sl.r.toFixed(1)} (${sl.c} reviews) · ${esc(sl.bio)}</p>
             </div>
-            <p class="err" id="cerr" role="alert"></p>
-            <button class="btn btn-go btn-lg btn-block">Place order, ${money(total)}</button>
-            <p class="secure">${ICON.lock}Demo checkout: no card is asked for and no money moves.</p>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function viewSell() {
+    if (!need('#/sell')) return '';
+    const previewItem = {
+      id: 'preview',
+      title: S.draftName.trim() || 'Your item title',
+      kind: 'jacket',
+      cat: 'Vintage',
+      brand: 'Brand',
+      size: 'M',
+      price: 35,
+      was: 0,
+      cond: 'Like new',
+      seller: S.user.h,
+      col: '#2a6f97',
+      bg: 1,
+      likes: 0,
+      days: 0,
+      desc: '',
+      photo: S.draftPhoto
+    };
+
+    const thumbHtml = S.draftPhoto
+      ? `<img class="drop-thumb" src="${S.draftPhoto}" alt="Selected listing photo">`
+      : `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`;
+
+    return `
+      <div class="page-head">
+        <div>
+          <h1 tabindex="-1">List an item</h1>
+          <p class="muted">Upload a photo from your device, set your price, and publish right to your closet.</p>
+        </div>
+      </div>
+
+      <div class="sell-grid">
+        <form class="panel" id="lform" novalidate>
+          <h2>Item details</h2>
+
+          <div class="field">
+            <label for="lphoto">Listing photo</label>
+            <label class="drop" for="lphoto">
+              ${thumbHtml}
+              <strong>${S.draftPhoto ? 'Change uploaded photo' : 'Click to upload a photo from your device'}</strong>
+              <span class="hint">JPG, PNG, or WebP — automatically resized for fast local saving</span>
+              <input id="lphoto" name="photo" type="file" accept="image/*">
+            </label>
+            ${S.draftPhoto ? `<button type="button" class="link-btn" id="clearPhotoBtn">Remove photo</button>` : ''}
+          </div>
+
+          <div class="field">
+            <label for="lt">Title</label>
+            <input class="input" id="lt" name="title" type="text" placeholder="e.g. Sun-faded surf hoodie" value="${esc(S.draftName)}">
+          </div>
+          <div class="err" id="lerr" role="alert"></div>
+
+          <div class="two">
+            <div class="field">
+              <label for="lc">Category</label>
+              <select id="lc" name="cat">
+                ${CATS.filter(c => c !== 'All').map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label for="lpr">Price (USD)</label>
+              <input class="input" id="lpr" name="price" type="number" step="0.01" min="1" max="10000" placeholder="25">
+            </div>
+          </div>
+
+          <div class="two">
+            <div class="field">
+              <label for="lb">Brand</label>
+              <input class="input" id="lb" name="brand" type="text" placeholder="e.g. Carhartt, Uniqlo">
+            </div>
+            <div class="field">
+              <label for="ls">Size</label>
+              <select id="ls" name="size">
+                ${SIZES.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="lo">Condition</label>
+            <select id="lo" name="cond">
+              ${CONDITIONS.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="ld">Description</label>
+            <textarea id="ld" name="desc" placeholder="Share fit notes, fabric details, or minor wear."></textarea>
+          </div>
+
+          <button type="submit" class="btn btn-go btn-lg btn-block">Publish listing</button>
+        </form>
+
+        <aside class="panel preview">
+          <h2>Live card preview</h2>
+          <p class="preview-label">How it will look in New listings</p>
+          <ul class="grid">${cardHtml(previewItem, { noLike: true, staticCard: true })}</ul>
+        </aside>
+      </div>`;
+  }
+
+  function viewLikes() {
+    if (!need('#/likes')) return '';
+    const likedItems = allItems().filter(x => S.likes.includes(x.id));
+    return `
+      <div class="page-head">
+        <div>
+          <h1 tabindex="-1">Saved items</h1>
+          <p class="muted">Pieces you have liked while browsing.</p>
+        </div>
+      </div>
+      ${likedItems.length
+        ? `<ul class="grid">${likedItems.map(x => cardHtml(x)).join('')}</ul>`
+        : `<div class="empty"><h2>No saved items yet</h2><p>Tap the heart icon on any listing to save it here.</p><a class="btn btn-go" href="#/shop">Browse items</a></div>`}`;
+  }
+
+  function viewBag() {
+    if (!need('#/bag')) return '';
+    const items = bagItems();
+    const subtotal = items.reduce((sum, x) => sum + Number(x.price || 0), 0);
+    const shipping = items.length ? 5 : 0;
+    const total = subtotal + shipping;
+
+    const linesHtml = items.map(x => `
+      <div class="line">
+        <a class="media" href="#/item/${encodeURIComponent(x.id)}">${renderMedia(x, art(x.kind, x.col, x.bg))}</a>
+        <div>
+          <a href="#/item/${encodeURIComponent(x.id)}">${esc(x.title)}</a>
+          <p class="muted small">${esc(x.brand)}, size ${esc(x.size)} · ${esc(x.seller)}</p>
+          <button type="button" class="link-btn" data-remove-bag="${esc(x.id)}">Remove</button>
+        </div>
+        <div class="price">${money(x.price)}</div>
+      </div>`).join('');
+
+    return `
+      <div class="page-head">
+        <div>
+          <h1 tabindex="-1">Your bag</h1>
+          <p class="muted">${items.length} ${items.length === 1 ? 'item' : 'items'} ready for checkout.</p>
+        </div>
+      </div>
+      ${items.length
+        ? `<div class="checkout">
+            <div class="panel">${linesHtml}</div>
+            <form class="panel sum" id="cform" novalidate>
+              <h2>Delivery details</h2>
+              <div class="field">
+                <label for="cn">Full name</label>
+                <input class="input" id="cn" type="text" value="${esc(S.user.n)}">
+              </div>
+              <div class="field">
+                <label for="ca">Street address</label>
+                <input class="input" id="ca" type="text" placeholder="123 Palm Way">
+              </div>
+              <div class="two">
+                <div class="field">
+                  <label for="cc">City</label>
+                  <input class="input" id="cc" type="text" placeholder="Rexburg">
+                </div>
+                <div class="field">
+                  <label for="cz">ZIP code</label>
+                  <input class="input" id="cz" type="text" placeholder="83440">
+                </div>
+              </div>
+              <div class="err" id="cerr" role="alert"></div>
+              <dl>
+                <dt>Items</dt><dd>${money(subtotal)}</dd>
+                <dt>Shipping</dt><dd>${money(shipping)}</dd>
+                <dt class="total">Total</dt><dd class="total">${money(total)}</dd>
+              </dl>
+              <button type="submit" class="btn btn-go btn-lg btn-block">Place demo order</button>
+              <p class="secure muted">Prototype checkout — no real card charge occurs.</p>
+            </form>
+          </div>`
+        : `<div class="empty"><h2>Your bag is empty</h2><p>Add an item from any listing page to start an order.</p><a class="btn btn-go" href="#/shop">Shop items</a></div>`}`;
+  }
+
+  function viewInbox(activeId) {
+    if (!need('#/inbox')) return '';
+    const threadKeys = Object.keys(S.threads);
+    const currentId = activeId || (threadKeys[0] ? threadKeys[0].split(':')[1] : 't3');
+    const targetItem = item(currentId) || DEFAULT_ITEMS[2];
+    const threadKey = `${targetItem.seller}:${targetItem.id}`;
+    const messages = S.threads[threadKey] || [];
+
+    const threadsList = (threadKeys.length ? threadKeys : [threadKey]).map(k => {
+      const [h, iid] = k.split(':');
+      const it = item(iid) || targetItem;
+      const msgs = S.threads[k] || [];
+      const last = msgs[msgs.length - 1];
+      return `<li>
+        <a class="thread" href="#/inbox/${encodeURIComponent(it.id)}" aria-current="${it.id === targetItem.id ? 'true' : 'false'}">
+          <div class="media">${renderMedia(it, art(it.kind, it.col, it.bg))}</div>
+          <div>
+            <strong>${esc(h)}</strong>
+            <span class="muted small">${esc(it.title)}</span>
+            <span class="small ${last && last.from !== S.user.h ? 'unread' : 'muted'}">${esc(last ? last.text : 'Start a conversation')}</span>
+          </div>
+        </a>
+      </li>`;
+    }).join('');
+
+    const msgsHtml = messages.map(m => {
+      const isMe = m.from === S.user.h;
+      return `<div class="msg ${isMe ? 'me' : ''} ${m.offer ? 'offer' : ''}">
+        <small>${esc(isMe ? 'You' : m.from)}${m.offer ? ` · Offer ${money(m.offer)}` : ''}</small>
+        <div>${esc(m.text)}</div>
+      </div>`;
+    }).join('');
+
+    return `
+      <div class="page-head">
+        <div>
+          <h1 tabindex="-1">Messages</h1>
+          <p class="muted">Chat with sellers and review offers on listings.</p>
+        </div>
+      </div>
+      <div class="inbox chatting">
+        <ul class="threads">${threadsList}</ul>
+        <div class="chat">
+          <div class="chat-head">
+            <a class="btn btn-line back-to-list" href="#/inbox">All chats</a>
+            <div class="media">${renderMedia(targetItem, art(targetItem.kind, targetItem.col, targetItem.bg))}</div>
+            <div>
+              <strong><a href="#/item/${encodeURIComponent(targetItem.id)}">${esc(targetItem.title)}</a></strong>
+              <div class="muted small">${esc(targetItem.seller)} · ${money(targetItem.price)}</div>
+            </div>
+          </div>
+          <div class="msgs">${msgsHtml || '<p class="muted small">No messages yet. Say hello or make an offer.</p>'}</div>
+          <form class="send" id="mform">
+            <input class="input" id="mt" type="text" placeholder="Write a message…">
+            <button type="submit" class="btn btn-go">Send</button>
           </form>
         </div>
-        <aside class="panel sum" aria-labelledby="sum-title"><h2 id="sum-title">Order summary</h2>
-          <dl><dt>Items (${list.length})</dt><dd>${money(sub)}</dd><dt>Shipping</dt><dd>${money(ship)}</dd>
-          <dt class="total">Total</dt><dd class="total">${money(total)}</dd></dl></aside>
       </div>`;
-  },
+  }
 
-  inbox(cur) {
-    if (!S.me) return `<div class="empty"><h1 style="font-size:1.5rem">Log in to see messages</h1><p>Your conversations with buyers and sellers show up here.</p><button type="button" class="btn btn-ink" data-action="need" data-after="#/inbox">Log in</button></div>`;
-    const ids = Object.keys(S.threads).sort((a, b) => S.threads[b].t - S.threads[a].t);
-    if (!ids.length) return `<div class="page-head"><h1>Messages</h1></div><div class="empty"><h3>No messages yet</h3><p>Open any item and tap Message to ask the seller a question.</p><a class="btn btn-ink" href="#/">Browse items</a></div>`;
-    cur = cur && S.threads[cur] ? cur : null;
-    const th = cur && S.threads[cur], x = cur && item(cur);
-    if (th && th.unread) { th.unread = false; save(); }
-    return `<div class="page-head"><h1>Messages</h1></div>
-      <div class="inbox${cur ? ' chatting' : ''}">
-        <ul class="threads" aria-label="Conversations">${ids.map(id => {
-          const t = S.threads[id], y = item(id) || { kind: 'tee', bg: 0, col: '#999', title: 'Deleted item' }, last = t.msgs[t.msgs.length - 1];
-          return `<li><a class="thread" href="#/inbox/${encodeURIComponent(id)}"${id === cur ? ' aria-current="true"' : ''}><span class="media">${pic(y)}</span>
-            <span><strong>@${esc(t.with)}${t.unread ? ' <span class="unread" aria-label="unread">●</span>' : ''}</strong><span class="muted small">${esc(last ? last.text : 'New conversation')}</span></span></a></li>`;
-        }).join('')}</ul>
-        <div class="chat">${th ? `
-          <div class="chat-head">
-            <a class="back-to-list icon-btn" href="#/inbox" aria-label="Back to conversations">${ICON.back}</a>
-            ${x ? `<a class="media" href="#/item/${encodeURIComponent(cur)}" aria-hidden="true" tabindex="-1">${pic(x)}</a>` : ''}
-            <div><strong>@${esc(th.with)}</strong><p class="muted small">${x ? `<a href="#/item/${encodeURIComponent(cur)}">${esc(x.title)}</a>, ${money(x.price)}` : 'This item was deleted'}</p></div>
+  function viewProfile() {
+    if (!need('#/me')) return '';
+    const shopItems = S.own;
+    return `
+      <div class="panel prof">
+        <span class="av" style="background:${esc(S.user.col || '#2a6f97')}">${esc(initials(S.user.n))}</span>
+        <div>
+          <h1 tabindex="-1">${esc(S.user.n)}</h1>
+          <p class="muted">${esc(S.user.h)}</p>
+        </div>
+        <div class="prof-body">
+          <p>${esc(S.user.bio || 'Thrift hunter & occasional seller.')}</p>
+          <ul class="stats">
+            <li><b>${shopItems.length}</b><span>Listings</span></li>
+            <li><b>${S.likes.length}</b><span>Saved</span></li>
+            <li><b>${S.orders.length}</b><span>Orders</span></li>
+          </ul>
+          <div class="prof-actions">
+            <a class="btn btn-go" href="#/sell">List an item</a>
+            <button type="button" class="btn btn-line" id="editProfileBtn">Edit profile</button>
+            <button type="button" class="btn btn-line" id="logoutBtn">Log out</button>
           </div>
-          <div class="msgs" id="msgs" aria-live="polite">${th.msgs.length
-            ? th.msgs.map(m => `<div class="msg${m.me ? ' me' : ''}${m.offer ? ' offer' : ''}">${m.offer ? '<small>Offer</small>' : ''}${esc(m.text)}</div>`).join('')
-            : '<p class="muted small" style="margin:auto">Say hi and ask about the item.</p>'}</div>
-          <form class="send" id="mform"><label class="sr-only" for="mt">Message</label><input class="input" id="mt" placeholder="Write a message" autocomplete="off" maxlength="500"><button class="btn btn-ink">Send</button></form>`
-          : '<div class="empty" style="margin:auto;border:0">Pick a conversation</div>'}</div>
+        </div>
       </div>
-      <p class="muted small" style="margin-top:12px">Seller replies here are automatic demo replies.</p>`;
+
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" data-ptab="shop" aria-selected="${S.ptab === 'shop'}">Your listings (${shopItems.length})</button>
+        <button type="button" role="tab" data-ptab="orders" aria-selected="${S.ptab === 'orders'}">Orders (${S.orders.length})</button>
+      </div>
+
+      ${S.ptab === 'shop'
+        ? (shopItems.length
+            ? `<ul class="grid">${shopItems.map(x => cardHtml(x)).join('')}</ul>`
+            : `<div class="empty"><h2>No listings yet</h2><p>Create your first listing with a photo to see it here.</p><a class="btn btn-go" href="#/sell">List an item</a></div>`)
+        : (S.orders.length
+            ? `<div class="panel">${S.orders.map(o => `<div class="line"><div><strong>${esc(o.title)}</strong><p class="muted small">Order ${esc(o.no)} · ${esc(o.date)}</p></div><div class="price">${money(o.price)}</div></div>`).join('')}</div>`
+            : `<div class="empty"><h2>No orders yet</h2><p>Orders placed from your bag appear here.</p><a class="btn btn-go" href="#/shop">Shop items</a></div>`)}`;
   }
-};
 
-function results() {
-  const list = filtered();
-  return `<p class="count" aria-live="polite">${list.length} item${list.length === 1 ? '' : 's'}</p>${grid(list, 'No items match', 'Try another size, price or search word.', '<button type="button" class="btn btn-line" data-action="clear">Clear filters</button>')}`;
-}
-
-function preview() {
-  const el = $('#pv');
-  if (!el) return;
-  const c = $('#lc').value;
-  el.innerHTML = card({ id: '_pv', title: $('#lt').value || 'Your item', brand: $('#lb').value || 'Brand', size: $('#ls').value, price: +$('#lpr').value || 0, was: 0, kind: KIND_CAT[c], bg: S.own.length + 2, col: '#c75b3a', img: S.draftImg, likes: 0 });
-  el.querySelector('.like')?.remove(); // the preview isn't a real item, so it can't be liked
-}
-
-/* ---------- Render ---------- */
-let lastHash = null;
-function render(force) {
-  const r = route();
-  chrome(r);
-  const main = $('#main');
-  main.innerHTML = V[r.view](r.arg);
-  if (r.view === 'sell' && S.me) preview();
-  const m = $('#msgs');
-  if (m) m.scrollTop = m.scrollHeight;
-  const navigated = location.hash !== lastHash;
-  const first = lastHash === null;
-  lastHash = location.hash;
-  if (navigated && !force) window.scrollTo(0, 0);
-  // After moving to a new page, put keyboard and screen-reader focus on its heading.
-  if (navigated && !force && !first) {
-    const h1 = main.querySelector('h1');
-    if (h1) { h1.tabIndex = -1; h1.focus({ preventScroll: true }); }
+  function viewLogin() {
+    const nextHash = decodeURIComponent(new URLSearchParams((location.hash.split('?')[1]) || '').get('next') || '#/me');
+    return `
+      <div class="panel auth">
+        <h1 tabindex="-1">Log in</h1>
+        <p class="muted">Sign in to save items, list clothes with photos, message sellers, and check out.</p>
+        <form id="lginForm" data-next="${esc(nextHash)}" novalidate>
+          <div class="field">
+            <label for="lemail">Email</label>
+            <input class="input" id="lemail" type="email" value="demo@sellit.test">
+          </div>
+          <div class="field">
+            <label for="lpass">Password</label>
+            <input class="input" id="lpass" type="password" value="demo123">
+          </div>
+          <div class="err" id="lgerr" role="alert"></div>
+          <button type="submit" class="btn btn-go btn-lg btn-block">Log in</button>
+        </form>
+        <div class="demo">
+          <strong>Demo credentials:</strong> <code>demo@sellit.test</code> / <code>demo123</code>
+        </div>
+      </div>`;
   }
-  document.title = (r.view === 'home' ? '' : (main.querySelector('h1')?.textContent.trim() || 'Sellit') + ' | ') + 'Sellit';
-  if (r.view === 'home') document.title = 'Sellit: buy and sell pre-loved clothes';
-}
 
-/* ---------- Dialog ---------- */
-const dlg = $('#dlg');
-function dialog(html) {
-  dlg.innerHTML = html;
-  dlg.showModal();
-  const f = dlg.querySelector('input, textarea');
-  if (f) { f.focus(); f.select?.(); }
-}
-const closeDlg = () => dlg.open && dlg.close();
-dlg.addEventListener('click', e => { if (e.target === dlg) closeDlg(); }); // click on backdrop
+  /* ---------- Dialog & Messaging Helpers ---------- */
+  function openOfferDialog(itemId) {
+    const x = item(itemId);
+    const dlg = $('#dlg');
+    if (!x || !dlg) return;
+    dlg.innerHTML = `
+      <form id="oform" data-id="${esc(x.id)}" novalidate>
+        <h2>Make an offer</h2>
+        <p class="muted small">Listed at ${money(x.price)} · ${esc(x.title)}</p>
+        <div class="field">
+          <label for="oa">Your offer (USD)</label>
+          <input class="input" id="oa" type="number" step="1" min="1" placeholder="${Math.max(1, Math.round(x.price * 0.8))}">
+        </div>
+        <div class="err" id="oerr" role="alert"></div>
+        <div class="two">
+          <button type="button" class="btn btn-line" id="cancelDlgBtn">Cancel</button>
+          <button type="submit" class="btn btn-go">Send offer</button>
+        </div>
+      </form>`;
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', '');
+  }
 
-/* ---------- Messages ---------- */
-function thread(id) {
-  const x = item(id);
-  if (!S.threads[id]) S.threads[id] = { with: x.seller, t: Date.now(), msgs: [] };
-  return S.threads[id];
-}
-function sendMsg(id, text, offer, amt) {
-  const t = thread(id), x = item(id);
-  t.msgs.push({ me: true, text, offer });
-  t.t = Date.now();
-  save();
-  setTimeout(() => {
-    const price = x ? x.price : amt;
-    t.msgs.push({ me: false, text: offer ? `Thanks for the offer! I can do ${money(Math.round((price + amt) / 2))}. Does that work?` : 'Hi! Yes, it’s still available. Happy to answer anything else.' });
-    t.t = Date.now();
+  function openEditProfileDialog() {
+    const dlg = $('#dlg');
+    if (!S.user || !dlg) return;
+    dlg.innerHTML = `
+      <form id="eform" novalidate>
+        <h2>Edit profile</h2>
+        <div class="field">
+          <label for="en">Display name</label>
+          <input class="input" id="en" type="text" value="${esc(S.user.n)}">
+        </div>
+        <div class="field">
+          <label for="eb">Bio</label>
+          <textarea id="eb">${esc(S.user.bio || '')}</textarea>
+        </div>
+        <div class="err" id="eerr" role="alert"></div>
+        <div class="two">
+          <button type="button" class="btn btn-line" id="cancelDlgBtn">Cancel</button>
+          <button type="submit" class="btn btn-go">Save changes</button>
+        </div>
+      </form>`;
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', '');
+  }
+
+  function closeDlg() {
+    const dlg = $('#dlg');
+    if (!dlg) return;
+    if (typeof dlg.close === 'function' && dlg.open) dlg.close();
+    else dlg.removeAttribute('open');
+  }
+
+  function sendMsg(itemId, text, isOffer = false, offerAmt = 0) {
+    const x = item(itemId) || DEFAULT_ITEMS[2];
+    const key = `${x.seller}:${x.id}`;
+    if (!S.threads[key]) S.threads[key] = [];
+    S.threads[key].push({
+      from: S.user ? S.user.h : '@demo.buyer',
+      text,
+      time: 'Just now',
+      offer: isOffer ? offerAmt : 0
+    });
+    save();
+  }
+
+  function fail(errId, msg, fieldId) {
+    const errEl = $('#' + errId);
+    if (errEl) errEl.textContent = msg;
+    if (fieldId) {
+      const f = $('#' + fieldId);
+      if (f) {
+        f.setAttribute('aria-invalid', 'true');
+        f.focus();
+      }
+    }
+    return false;
+  }
+
+  /* ---------- Main Render ---------- */
+  function render(preserveScroll = false) {
     const r = route();
-    t.unread = !(r.view === 'inbox' && r.arg === id);
-    save();
-    const typing = document.activeElement?.id === 'mt' ? $('#mt').value : null;
-    render(true);
-    if (typing !== null && $('#mt')) { $('#mt').value = typing; $('#mt').focus(); }
-  }, 1400);
-}
+    const app = $('#app');
+    syncChrome(r.path);
+    if (!app) return;
 
-/* ---------- Form helpers ---------- */
-function fail(errId, msg, fieldId) {
-  document.querySelectorAll('[aria-invalid]').forEach(el => el.removeAttribute('aria-invalid'));
-  $('#' + errId).textContent = msg;
-  if (fieldId) { const f = $('#' + fieldId); f.setAttribute('aria-invalid', 'true'); f.focus(); }
-}
-function shrinkImage(file) {
-  // Resize photos before saving: a phone photo can be 5 MB or more, which would fill
-  // the browser's storage and stop everything else from being saved.
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file), img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, 900 / Math.max(img.width, img.height));
-      const c = document.createElement('canvas');
-      c.width = Math.round(img.width * scale);
-      c.height = Math.round(img.height * scale);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url);
-      resolve(c.toDataURL('image/jpeg', 0.82));
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad image')); };
-    img.src = url;
-  });
-}
+    const prevY = preserveScroll ? window.scrollY : 0;
+    let html = '';
+    if (r.path === '') html = viewHome();
+    else if (r.path === 'shop') html = viewShop();
+    else if (r.path === 'item') html = viewItem(r.arg);
+    else if (r.path === 'sell') html = viewSell();
+    else if (r.path === 'likes') html = viewLikes();
+    else if (r.path === 'bag') html = viewBag();
+    else if (r.path === 'inbox') html = viewInbox(r.arg);
+    else if (r.path === 'me') html = viewProfile();
+    else if (r.path === 'login') html = viewLogin();
+    else html = viewHome();
 
-/* ---------- Events ---------- */
-window.addEventListener('hashchange', () => { S.depth++; render(); });
-
-document.addEventListener('click', e => {
-  const b = e.target.closest('[data-action]');
-  if (!b) return;
-  const a = b.dataset.action, id = b.dataset.id;
-  switch (a) {
-    case 'cat': {
-      S.cat = b.dataset.cat;
-      const r = route();
-      nav(r.view === 'search' ? '#/search' : '#/');
-      break;
-    }
-    case 'back':
-      if (S.depth > 0) history.back(); else nav('#/');
-      break;
-    case 'like': {
-      const i = S.liked.indexOf(id);
-      i < 0 ? S.liked.push(id) : S.liked.splice(i, 1);
-      save();
-      const on = i < 0, x = item(id);
-      document.querySelectorAll(`.like[data-id="${CSS.escape(id)}"]`).forEach(btn => {
-        btn.setAttribute('aria-pressed', on);
-        btn.setAttribute('aria-label', `${on ? 'Remove from likes' : 'Save to likes'}: ${x ? x.title : ''}`);
-        btn.classList.remove('pop'); void btn.offsetWidth; if (on) btn.classList.add('pop');
-      });
-      const r = route();
-      if (r.view === 'likes' || (r.view === 'me' && S.ptab === 'likes') || r.view === 'item') render(true);
-      if (on) toast('Saved to your likes');
-      break;
-    }
-    case 'follow': {
-      if (!need()) return;
-      const h = b.dataset.h, i = S.follow.indexOf(h);
-      i < 0 ? S.follow.push(h) : S.follow.splice(i, 1);
-      save(); render(true);
-      toast(i < 0 ? `Following @${h}` : `Unfollowed @${h}`);
-      break;
-    }
-    case 'addbag':
-      if (!S.bag.includes(id)) S.bag.push(id);
-      save(); render(true); toast('Added to your bag');
-      break;
-    case 'buy':
-      if (!S.bag.includes(id)) S.bag.push(id);
-      save();
-      if (need('#/bag')) nav('#/bag');
-      break;
-    case 'remove':
-      S.bag = S.bag.filter(i => i !== id);
-      save(); render(true); toast('Removed from your bag');
-      break;
-    case 'offer': {
-      if (!need()) return;
-      const x = item(id);
-      dialog(`<h2 id="dlgTitle">Make an offer</h2><p class="muted" style="margin-bottom:16px">Listed at ${money(x.price)}. Sellers often accept 10 to 20% less.</p>
-        <form id="oform" data-id="${esc(x.id)}" novalidate>
-          <div class="field"><label for="oa">Your offer (USD)</label><input class="input" id="oa" type="number" min="1" step="1" inputmode="numeric" value="${Math.round(x.price * 0.85)}"></div>
-          <p class="err" id="oerr" role="alert"></p>
-          <div class="two"><button type="button" class="btn btn-line" data-action="close">Cancel</button><button class="btn btn-go">Send offer</button></div>
-        </form>`);
-      break;
-    }
-    case 'message':
-      if (!need()) return;
-      thread(id); save(); nav('#/inbox/' + encodeURIComponent(id));
-      break;
-    case 'close': closeDlg(); break;
-    case 'ptab': S.ptab = b.dataset.tab; render(true); $(`[data-tab="${S.ptab}"]`)?.focus(); break;
-    case 'atab': S.authTab = b.dataset.tab; render(true); $(`[data-tab="${S.authTab}"]`)?.focus(); break;
-    case 'demo': $('#ae').value = 'demo@sellit.test'; $('#ap').value = 'demo123'; $('#aform').requestSubmit(); break;
-    case 'need': S.after = b.dataset.after; nav('#/login'); break;
-    case 'logout': S.me = null; save(); toast('You’re logged out'); nav('#/'); break;
-    case 'edit':
-      dialog(`<h2 id="dlgTitle">Edit profile</h2>
-        <form id="eform" novalidate style="margin-top:14px">
-          <div class="field"><label for="en">Name</label><input class="input" id="en" maxlength="40" value="${esc(S.me.n)}"></div>
-          <div class="field"><label for="eb">Bio</label><textarea id="eb" maxlength="150">${esc(S.me.bio || '')}</textarea></div>
-          <p class="err" id="eerr" role="alert"></p>
-          <div class="two"><button type="button" class="btn btn-line" data-action="close">Cancel</button><button class="btn btn-ink">Save changes</button></div>
-        </form>`);
-      break;
-    case 'delete': {
-      const x = item(id);
-      dialog(`<h2 id="dlgTitle">Delete this listing?</h2><p class="muted" style="margin-bottom:18px">“${esc(x.title)}” will be removed from Sellit. This can’t be undone.</p>
-        <div class="two"><button type="button" class="btn btn-line" data-action="close">Keep it</button><button type="button" class="btn btn-ink" data-action="confirm-delete" data-id="${esc(id)}">Delete listing</button></div>`);
-      break;
-    }
-    case 'confirm-delete':
-      S.own = S.own.filter(x => x.id !== id);
-      S.bag = S.bag.filter(i => i !== id);
-      save(); closeDlg(); toast('Listing deleted'); S.ptab = 'shop'; nav('#/me');
-      break;
-    case 'clear':
-      S.size = ''; S.max = ''; S.q = ''; S.cat = 'All'; $('#q').value = '';
-      render(true);
-      break;
-  }
-});
-
-$('#sform').addEventListener('submit', e => {
-  e.preventDefault();
-  S.q = $('#q').value.trim();
-  $('#q').blur();
-  nav('#/search');
-});
-$('#q').addEventListener('input', e => {
-  S.q = e.target.value.trim();
-  if (route().view === 'search') {
-    // Update only the results so the search box keeps focus while typing.
-    const res = $('#results');
-    if (res) res.innerHTML = results();
-    const h1 = $('#main h1');
-    if (h1) h1.textContent = S.q ? `Results for “${S.q}”` : 'Shop all items';
-  }
-});
-
-document.addEventListener('change', async e => {
-  const t = e.target, id = t.id;
-  if (id === 'fsize' || id === 'fmax' || id === 'fsort') {
-    S[{ fsize: 'size', fmax: 'max', fsort: 'sort' }[id]] = t.value;
-    $('#results').innerHTML = results();
-    const filters = $('.filters');
-    const active = S.size || S.max || S.q || S.cat !== 'All';
-    const clear = filters.querySelector('[data-action="clear"]');
-    if (active && !clear) filters.insertAdjacentHTML('beforeend', '<button type="button" class="btn btn-line" data-action="clear">Clear filters</button>');
-    if (!active && clear) clear.remove();
-  }
-  if (id === 'lp') {
-    const f = t.files[0];
-    if (!f) return;
-    if (!f.type.startsWith('image/')) return fail('lerr', 'That file isn’t an image. Choose a JPG or PNG photo.');
-    if (f.size > 20 * 1024 * 1024) return fail('lerr', 'That photo is over 20 MB. Choose a smaller one.');
-    try {
-      S.draftImg = await shrinkImage(f);
-      const keep = ['lt', 'ld', 'lc', 'lb', 'ls', 'lo', 'lpr'].map(k => [k, $('#' + k).value]);
-      render(true);
-      keep.forEach(([k, v]) => { $('#' + k).value = v; });
-      preview();
-      $('#lp').focus();
-    } catch {
-      fail('lerr', 'That photo couldn’t be read. Try a different one.');
-    }
-  }
-  if (id === 'lc' || id === 'ls') preview();
-});
-document.addEventListener('input', e => { if (['lt', 'lb', 'lpr'].includes(e.target.id)) preview(); });
-
-document.addEventListener('submit', e => {
-  const f = e.target;
-  if (f.id === 'sform') return;
-  e.preventDefault();
-
-  if (f.id === 'aform') {
-    const em = $('#ae').value.trim().toLowerCase(), pw = $('#ap').value;
-    const login = (S.authTab || 'login') === 'login';
-    if (login) {
-      if (!/^\S+@\S+\.\S+$/.test(em)) return fail('aerr', 'Enter your email address, like name@example.com.', 'ae');
-      const u = S.users.find(u => u.email === em && u.pass === pw);
-      if (!u) return fail('aerr', 'That email and password don’t match an account. Check them and try again.', 'ap');
-      S.me = { n: u.n, h: u.h, email: u.email, bio: u.bio, c: u.c };
+    app.innerHTML = html;
+    if (preserveScroll) {
+      window.scrollTo(0, prevY);
     } else {
-      const n = $('#an').value.trim(), h = $('#ah').value.trim().toLowerCase();
-      if (!n) return fail('aerr', 'Enter your full name.', 'an');
-      if (!/^[a-z0-9._]{3,20}$/.test(h)) return fail('aerr', 'Usernames use 3 to 20 letters, numbers, dots or underscores.', 'ah');
-      if (S.users.some(u => u.h === h) || SELLERS.some(s => s.h === h)) return fail('aerr', 'That username is taken. Try another.', 'ah');
-      if (!/^\S+@\S+\.\S+$/.test(em)) return fail('aerr', 'Enter your email address, like name@example.com.', 'ae');
-      if (S.users.some(u => u.email === em)) return fail('aerr', 'That email already has an account. Log in instead.', 'ae');
-      if (pw.length < 6) return fail('aerr', 'Use a password with at least 6 characters.', 'ap');
-      const c = ['#c2410c', '#0f766e', '#be185d', '#1d4ed8', '#15803d'][S.users.length % 5];
-      S.users.push({ n, h, email: em, pass: pw, bio: '', c });
-      S.me = { n, h, email: em, bio: '', c };
+      window.scrollTo(0, 0);
     }
-    save();
-    toast(`Hi ${firstName()}!`);
-    const to = S.after && S.after !== '#/login' ? S.after : '#/';
-    S.after = null;
-    nav(to);
   }
 
-  if (f.id === 'lform') {
-    const t = $('#lt').value.trim(), p = +$('#lpr').value;
-    if (!t) return fail('lerr', 'Add a title so buyers know what it is.', 'lt');
-    if (!(p >= 1)) return fail('lerr', 'Set a price of at least $1.', 'lpr');
-    if (p > 10000) return fail('lerr', 'Prices can be up to $10,000.', 'lpr');
-    const c = $('#lc').value;
-    S.own.unshift({ id: 'u' + Date.now(), title: t, cat: c, kind: KIND_CAT[c], brand: $('#lb').value.trim() || 'Unbranded', size: $('#ls').value, price: Math.round(p * 100) / 100, was: 0, cond: $('#lo').value, seller: S.me.h, col: '#c75b3a', bg: S.own.length + 2, likes: 0, days: 0, desc: $('#ld').value.trim(), img: S.draftImg });
-    S.draftImg = '';
-    save();
-    toast('Listing posted');
-    S.ptab = 'shop';
-    nav('#/me');
-  }
+  /* ---------- Global Event Listeners ---------- */
+  window.addEventListener('hashchange', () => render());
 
-  if (f.id === 'cform') {
-    if (!need('#/bag')) return;
-    const missing = ['cn', 'ca', 'cc', 'cz'].find(i => !$('#' + i).value.trim());
-    if (missing) return fail('cerr', 'Fill in every delivery field.', missing);
-    if (!/^\d{5}(-\d{4})?$/.test($('#cz').value.trim())) return fail('cerr', 'Enter a 5-digit ZIP code.', 'cz');
-    const list = bagItems(), date = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-    list.forEach((x, i) => { S.soldIds.push(x.id); S.orders.unshift({ id: x.id, title: x.title, price: x.price, date, no: 'SL' + String(Date.now() + i).slice(-6) }); });
-    S.bag = [];
-    save();
-    toast('Order placed (demo)');
-    S.ptab = 'orders';
-    nav('#/me');
-  }
+  document.addEventListener('click', e => {
+    const likeBtn = e.target.closest('[data-like]');
+    if (likeBtn) {
+      if (!need(location.hash || '#/')) return;
+      const id = likeBtn.getAttribute('data-like');
+      const idx = S.likes.indexOf(id);
+      if (idx >= 0) {
+        S.likes.splice(idx, 1);
+        toast('Removed from saved');
+      } else {
+        S.likes.push(id);
+        toast('Saved to likes');
+      }
+      save();
+      render(true);
+      return;
+    }
 
-  if (f.id === 'oform') {
-    const amt = +$('#oa').value, x = item(f.dataset.id);
-    if (!(amt >= 1)) return fail('oerr', 'Enter an offer of at least $1.', 'oa');
-    if (amt >= x.price) return fail('oerr', `Offers need to be below the listed price of ${money(x.price)}.`, 'oa');
-    closeDlg();
-    sendMsg(x.id, `Would you take ${money(amt)}?`, true, amt);
-    toast('Offer sent');
-    nav('#/inbox/' + encodeURIComponent(x.id));
-  }
+    const addBagBtn = e.target.closest('[data-add-bag]');
+    if (addBagBtn) {
+      if (!need(location.hash || '#/shop')) return;
+      const id = addBagBtn.getAttribute('data-add-bag');
+      if (S.bag.includes(id)) {
+        nav('#/bag');
+        return;
+      }
+      S.bag.push(id);
+      save();
+      toast('Added to bag');
+      render(true);
+      return;
+    }
 
-  if (f.id === 'mform') {
-    const v = $('#mt').value.trim();
-    if (!v) return;
-    sendMsg(route().arg, v, false);
-    render(true);
-    $('#mt').focus();
-  }
+    const remBagBtn = e.target.closest('[data-remove-bag]');
+    if (remBagBtn) {
+      const id = remBagBtn.getAttribute('data-remove-bag');
+      S.bag = S.bag.filter(x => x !== id);
+      save();
+      render(true);
+      return;
+    }
 
-  if (f.id === 'eform') {
-    const n = $('#en').value.trim();
-    if (!n) return fail('eerr', 'Enter your name.', 'en');
-    S.me.n = n;
-    S.me.bio = $('#eb').value.trim();
-    const u = S.users.find(u => u.h === S.me.h);
-    if (u) { u.n = n; u.bio = S.me.bio; }
-    save(); closeDlg(); render(true); toast('Profile saved');
-  }
-});
+    const offerBtn = e.target.closest('[data-open-offer]');
+    if (offerBtn) {
+      if (!need(location.hash || '#/shop')) return;
+      openOfferDialog(offerBtn.getAttribute('data-open-offer'));
+      return;
+    }
 
-/* ---------- Start ---------- */
-// Drop bag entries for items that no longer exist (for example, deleted listings).
-S.bag = S.bag.filter(id => item(id));
-render();
+    if (e.target.closest('#clearPhotoBtn')) {
+      S.draftPhoto = '';
+      render(true);
+      toast('Photo removed');
+      return;
+    }
+
+    if (e.target.closest('#cancelDlgBtn')) {
+      closeDlg();
+      return;
+    }
+
+    if (e.target.closest('#editProfileBtn')) {
+      openEditProfileDialog();
+      return;
+    }
+
+    if (e.target.closest('#logoutBtn')) {
+      S.user = null;
+      save();
+      toast('Logged out');
+      nav('#/');
+      return;
+    }
+
+    const tabBtn = e.target.closest('[data-ptab]');
+    if (tabBtn) {
+      S.ptab = tabBtn.getAttribute('data-ptab') || 'shop';
+      save();
+      render(true);
+    }
+  });
+
+  document.addEventListener('input', e => {
+    if (e.target && e.target.id === 'lt') {
+      S.draftName = e.target.value;
+      const previewTitle = $('.preview .card h3 a');
+      if (previewTitle) {
+        previewTitle.textContent = S.draftName.trim() || 'Your item title';
+      }
+    }
+  });
+
+  document.addEventListener('change', async e => {
+    if (e.target && e.target.id === 'lphoto') {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        S.draftPhoto = await readListingPhoto(file);
+        toast('Photo attached');
+        render(true);
+      } catch (err) {
+        fail('lerr', err && err.message ? err.message : 'Could not load that photo.', 'lphoto');
+      }
+    }
+  });
+
+  document.addEventListener('submit', e => {
+    const f = e.target;
+    if (!(f instanceof HTMLFormElement)) return;
+    e.preventDefault();
+
+    if (f.id === 'searchForm') {
+      const qVal = ($('#q') && $('#q').value.trim()) || '';
+      nav(qVal ? `#/shop?q=${encodeURIComponent(qVal)}` : '#/shop');
+      return;
+    }
+
+    if (f.id === 'filterForm') {
+      const params = new URLSearchParams();
+      const catVal = ($('#fCat') && $('#fCat').value) || 'All';
+      const condVal = ($('#fCond') && $('#fCond').value) || '';
+      const sortVal = ($('#fSort') && $('#fSort').value) || 'new';
+      const curQ = new URLSearchParams((location.hash.split('?')[1]) || '').get('q') || '';
+      const curSeller = new URLSearchParams((location.hash.split('?')[1]) || '').get('seller') || '';
+      if (catVal !== 'All') params.set('cat', catVal);
+      if (condVal) params.set('cond', condVal);
+      if (sortVal !== 'new') params.set('sort', sortVal);
+      if (curQ) params.set('q', curQ);
+      if (curSeller) params.set('seller', curSeller);
+      const qs = params.toString();
+      nav(qs ? `#/shop?${qs}` : '#/shop');
+      return;
+    }
+
+    if (f.id === 'lginForm') {
+      const email = ($('#lemail') && $('#lemail').value.trim()) || '';
+      const pass = ($('#lpass') && $('#lpass').value) || '';
+      if (!email || !pass) return fail('lgerr', 'Enter your email and password.', 'lemail');
+      S.user = Object.assign({}, DEMO_USER, { email });
+      save();
+      toast('Welcome back!');
+      nav(f.dataset.next || '#/me');
+      return;
+    }
+
+    if (f.id === 'lform') {
+      if (!need('#/sell')) return;
+      const t = ($('#lt') && $('#lt').value.trim()) || '';
+      const p = Number($('#lpr') && $('#lpr').value);
+      if (!t) return fail('lerr', 'Enter a title for your item.', 'lt');
+      if (!(p >= 1)) return fail('lerr', 'Enter a price of at least $1.', 'lpr');
+      if (p > 10000) return fail('lerr', 'Prices can be up to $10,000.', 'lpr');
+
+      const c = ($('#lc') && $('#lc').value) || 'Vintage';
+      const brand = (($('#lb') && $('#lb').value.trim()) || 'Unbranded');
+      const size = (($('#ls') && $('#ls').value) || 'M');
+      const cond = (($('#lo') && $('#lo').value) || 'Good');
+      const desc = (($('#ld') && $('#ld').value.trim()) || 'Pre-loved item listed on Sellit.');
+      const kindEntry = Object.entries(KIND_CAT).find(([, catName]) => catName === c);
+      const kind = kindEntry ? kindEntry[0] : 'jacket';
+
+      S.own.unshift({
+        id: 'u' + Date.now(),
+        title: t,
+        cat: c,
+        kind,
+        brand,
+        size,
+        price: Math.round(p * 100) / 100,
+        was: 0,
+        cond,
+        seller: S.user.h,
+        col: '#2a6f97',
+        bg: S.own.length + 2,
+        likes: 0,
+        days: 0,
+        desc,
+        photo: S.draftPhoto || '',
+        img: S.draftPhoto || ''
+      });
+      S.draftPhoto = '';
+      S.draftName = '';
+      save();
+      toast('Listing posted');
+      S.ptab = 'shop';
+      nav('#/me');
+      return;
+    }
+
+    if (f.id === 'cform') {
+      if (!need('#/bag')) return;
+      const missing = ['cn', 'ca', 'cc', 'cz'].find(i => !($('#' + i) && $('#' + i).value.trim()));
+      if (missing) return fail('cerr', 'Fill in every delivery field.', missing);
+      if (!/^\d{5}(-\d{4})?$/.test($('#cz').value.trim())) return fail('cerr', 'Enter a 5-digit ZIP code.', 'cz');
+      const list = bagItems();
+      const date = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+      list.forEach((x, i) => {
+        S.soldIds.push(x.id);
+        S.orders.unshift({
+          id: x.id,
+          title: x.title,
+          price: x.price,
+          date,
+          no: 'SL' + String(Date.now() + i).slice(-6)
+        });
+      });
+      S.bag = [];
+      save();
+      toast('Order placed (demo)');
+      S.ptab = 'orders';
+      nav('#/me');
+      return;
+    }
+
+    if (f.id === 'oform') {
+      const amt = Number($('#oa') && $('#oa').value);
+      const x = item(f.dataset.id);
+      if (!x) return;
+      if (!(amt >= 1)) return fail('oerr', 'Enter an offer of at least $1.', 'oa');
+      if (amt >= x.price) return fail('oerr', `Offers need to be below the listed price of ${money(x.price)}.`, 'oa');
+      closeDlg();
+      sendMsg(x.id, `Would you take ${money(amt)}?`, true, amt);
+      toast('Offer sent');
+      nav('#/inbox/' + encodeURIComponent(x.id));
+      return;
+    }
+
+    if (f.id === 'mform') {
+      const v = ($('#mt') && $('#mt').value.trim()) || '';
+      if (!v) return;
+      sendMsg(route().arg, v, false);
+      render(true);
+      const mt = $('#mt');
+      if (mt) mt.focus();
+      return;
+    }
+
+    if (f.id === 'eform') {
+      const n = ($('#en') && $('#en').value.trim()) || '';
+      if (!n) return fail('eerr', 'Enter your name.', 'en');
+      S.user.n = n;
+      S.user.bio = ($('#eb') && $('#eb').value.trim()) || '';
+      const u = S.users.find(u => u.h === S.user.h);
+      if (u) {
+        u.n = n;
+        u.bio = S.user.bio;
+      }
+      save();
+      closeDlg();
+      render(true);
+      toast('Profile saved');
+    }
+  });
+
+  /* ---------- Start ---------- */
+  S.bag = S.bag.filter(id => item(id));
+  render();
 })();
